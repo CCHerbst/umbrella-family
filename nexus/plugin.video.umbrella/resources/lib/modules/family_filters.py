@@ -13,6 +13,11 @@ import unicodedata
 MAX_BYTES = 2 * 1024 * 1024
 MAX_SEGMENTS = 10000
 MAX_SECONDS = 24 * 60 * 60
+STARTUP_TIMING_GRACE = 5.0
+MAX_STARTUP_PREROLL = 1.0
+MAX_SEEK_ATTEMPTS = 3
+SEEK_RETRY_STEP = 0.5
+SEEK_CLEARANCE = 2.0
 CATEGORIES = ('nudity', 'sex', 'violence', 'language', 'drugs', 'fear', 'other')
 LEVELS = {'low': 1, 'medium': 2, 'high': 3}
 MCF_GROUPS = {
@@ -128,25 +133,27 @@ def parse_mcf(text):
             # Preserve unfamiliar subcategories as Other rather than guessing or dropping them.
             segments.append(segment(start, end, 'mute' if channel == 'audio' else 'skip',
                                     MCF_CATEGORIES.get(category, category), severity, line))
-    if metadata.get('type', 'movie') != 'movie':
-        raise FilterError('Only movie filters are supported in this beta')
+    if metadata.get('type', 'movie') not in ('movie', 'episode'):
+        raise FilterError('Unsupported filter media type')
     metadata['edition'] = metadata.get('release', 'Not supplied')
     return document(segments, 'MovieContentFilter import', **metadata)
 
 
 def parse_skp(text):
-    """Import VideoSkip cue blocks, including the optional local timing offset.
+    """Import VideoSkip cues and retain, but do not assume, source offsets.
 
     Video-only/blur/fast-forward instructions become skips. Unrecognized cue
-    labels remain Other, and are enabled by default. Screenshots are not used.
+    labels remain Other. A Kodi stream is not necessarily the author's local file.
     """
     body = text.split('data:image/', 1)[0].strip()
-    offset = 0
+    offsets, reference = {}, {}
     json_start = re.search(r'(?m)^\s*\{', body)
     if json_start:
         try:
             offsets = json.loads(body[json_start.start():])
-            offset = number(offsets.get('local', 0), -3600, 3600)
+            if not isinstance(offsets, dict) or len(offsets) > 100:
+                raise ValueError('Invalid offsets')
+            offsets = {str(key)[:100]: number(value, -3600, 3600) for key, value in offsets.items()}
         except (ValueError, TypeError, AttributeError):
             raise FilterError('Invalid VideoSkip source offsets')
         body = body[:json_start.start()].strip()
@@ -158,6 +165,8 @@ def parse_skp(text):
             # VideoSkip begins with a synchronization time and description.
             if segments:
                 raise FilterError('Unexpected VideoSkip block')
+            if len(lines) >= 2 and not reference:
+                reference = {'time': timestamp(lines[0]), 'description': ' '.join(lines[1:])[:1000]}
             continue
         if len(time_lines) != 1:
             raise FilterError('Invalid VideoSkip cue')
@@ -166,7 +175,7 @@ def parse_skp(text):
         label = ' '.join(lines[index + 1:]).strip()
         if len(times) != 2 or not label:
             raise FilterError('Invalid VideoSkip timing or label')
-        start, end = [timestamp(x) + offset for x in times]
+        start, end = [timestamp(x) for x in times]
         if '//' in label:
             continue  # Explicitly disabled by the file author.
         plain = re.sub(r'\(.*?\)', '', label.lower())
@@ -181,8 +190,10 @@ def parse_skp(text):
         severity = {1: 'low', 2: 'medium', 3: 'high'}.get(min(3, int(grade[0]))) if grade else None
         action = 'mute' if re.search(r'aud|sou|spe|wor|mut', plain) else 'skip'
         segments.append(segment(start, end, action, category, severity, label))
+    if 'data:image/' in text and reference:
+        reference['image'] = 'data:image/' + text.split('data:image/', 1)[1].strip()
     return document(segments, 'VideoSkip import', edition='Confirm against the original skip file',
-                    local_offset=offset)
+                    source_offsets=offsets, reference=reference)
 
 
 def parse_file(text, extension):
@@ -191,11 +202,14 @@ def parse_file(text, extension):
     parsers = {'.edl': parse_edl, '.mcf': parse_mcf, '.skp': parse_skp}
     if extension.lower() not in parsers:
         raise FilterError('Choose an .edl, .mcf or .skp file')
-    return parsers[extension.lower()](text.lstrip('\ufeff'))
+    result = parsers[extension.lower()](text.lstrip('\ufeff'))
+    from hashlib import sha256
+    result['metadata']['fingerprint'] = sha256(text.encode('utf-8')).hexdigest()
+    return result
 
 
 def subtitle_mutes(text, words):
-    """Mute entire matching SRT cues; subtitle timings are not word-level timings.
+    """Mute entire matching SRT/WebVTT cues; these are not word-level timings.
 
     Match literal words/phrases, ignoring case and markup. No stemming or regex
     from settings: 'hell' must not match 'hello', and 'ass' must not match 'class'.
@@ -208,15 +222,31 @@ def subtitle_mutes(text, words):
         raise FilterError('Enter between 1 and 500 comma-separated words or phrases')
     pattern = re.compile(r'(?<!\w)(?:' + '|'.join(re.escape(word) for word in vocabulary) + r')(?!\w)')
     segments = []
-    for block in re.split(r'\n\s*\n', text.lstrip('\ufeff').replace('\r\n', '\n').strip()):
+    text = text.lstrip('\ufeff').replace('\r\n', '\n').strip()
+    is_vtt = text.startswith('WEBVTT')
+    if is_vtt and 'X-TIMESTAMP-MAP' in text:
+        raise FilterError('Segmented WebVTT timestamp maps are not supported; export a full-video subtitle file')
+    blocks = re.split(r'\n\s*\n', text)
+    if is_vtt:
+        header = blocks.pop(0).splitlines()
+        if not re.fullmatch(r'WEBVTT(?:[ \t].*)?', header[0]) or any('-->' in line for line in header):
+            raise FilterError('Invalid WebVTT header')
+    for block in blocks:
         lines = block.splitlines()
-        if lines and lines[0].strip().isdigit():
+        if is_vtt and lines and (lines[0] in ('STYLE', 'REGION', 'NOTE') or lines[0].startswith(('NOTE ', 'NOTE\t'))):
+            continue
+        if lines and (lines[0].strip().isdigit() or (is_vtt and '-->' not in lines[0])):
             lines.pop(0)
         if len(lines) < 2:
             raise FilterError('Invalid SRT cue')
         times = lines.pop(0).split('-->')
         if len(times) != 2:
             raise FilterError('Invalid SRT timing')
+        if is_vtt:
+            fields = times[1].strip().split()
+            if not fields:
+                raise FilterError('Invalid WebVTT end time')
+            times[1] = fields[0]  # WebVTT positioning settings do not change timing.
         start, end = [timestamp(x.strip()) for x in times]
         row = segment(start, end, 'mute', 'language', label='Subtitle word match')
         from html import unescape
@@ -227,7 +257,10 @@ def subtitle_mutes(text, words):
     if len(segments) > MAX_SEGMENTS:
         raise FilterError('Too many matching subtitle cues')
     # No matches means no detected words, not that the movie has been reviewed.
-    return dict(segments=segments, source='Subtitle word filter', metadata={'edition': 'Match the SRT to your release'})
+    from hashlib import sha256
+    return dict(segments=segments, source='Subtitle word filter', metadata={
+        'edition': 'Match the subtitles to your release', 'format': 'WebVTT' if is_vtt else 'SRT',
+        'fingerprint': sha256(text.encode('utf-8')).hexdigest()})
 
 
 def merge_timelines(*timelines):
@@ -255,20 +288,24 @@ def parse_cleanstream(data, imdb):
                     unverified=sum(row.get('verified') is not True for row in rows))
 
 
-def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False):
+def rule_action(row, thresholds=None, mute=False):
+    threshold = int((thresholds or {}).get(row['category'], 1))
+    if threshold == 0 or (row['severity'] is not None and LEVELS[row['severity']] < threshold):
+        return None
+    return row['action'] if mute else 'skip'
+
+
+def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False, allow_empty=False):
     offset, padding = number(offset, -3600, 3600), number(padding, 0, 10)
     thresholds = thresholds or {}
     actions = {'skip': [], 'mute': []}
     for row in data['segments']:
-        threshold = int(thresholds.get(row['category'], 1))
-        if threshold == 0:
-            continue
-        if row['severity'] is not None and LEVELS[row['severity']] < threshold:
+        action = rule_action(row, thresholds, mute)
+        if action is None:
             continue
         start, end = row['start'] + offset - padding, row['end'] + offset + padding
         if end <= 0:
             raise FilterError('Timing adjustment moves a filter before the video')
-        action = row['action'] if mute else 'skip'
         actions[action].append((max(0, start), number(end)))
     # Merge each action separately; skip takes precedence over mute at evaluation.
     for action, ranges in actions.items():
@@ -279,7 +316,7 @@ def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False):
             else:
                 merged.append((start, end))
         actions[action] = merged
-    if not any(actions.values()):
+    if not allow_empty and not any(actions.values()):
         raise FilterError('These preferences select no filters; playback was not started')
     return actions
 
@@ -300,9 +337,12 @@ class PlaybackFilter:
     def __init__(self, timeline, backend):
         self.timeline, self.backend = timeline, backend
         self.pending = None
+        self.seek_guard = None
         self.saved_audio = None
         self.saved_subtitles = None
         self.closed = False
+        self.started_at = None
+        self.duration_ready = False
 
     def _mute(self, active):
         if active:
@@ -319,10 +359,40 @@ class PlaybackFilter:
     def tick(self, position, duration, now):
         if self.closed:
             return
-        position, duration = number(position), number(duration, 0.001)
-        if any(end > duration for ranges in self.timeline.values() for _, end in ranges):
+        if self.started_at is None:
+            self.started_at = now
+        try:
+            position = number(position, minimum=-MAX_STARTUP_PREROLL)
+        except FilterError:
+            raise FilterError('Player reported an invalid playback position (%r seconds)' % position)
+        if position < 0:
+            if now - self.started_at >= STARTUP_TIMING_GRACE:
+                raise FilterError('Player reported a negative playback position after startup (%r seconds)' % position)
+            # Some streams start with a small negative presentation timestamp.
+            # Treat this as the opening frame, not a reason to bypass filters.
+            position = 0.0
+        try:
+            duration = number(duration)
+        except FilterError:
+            raise FilterError('Player reported an invalid movie duration (%r seconds)' % duration)
+        if duration == 0:
+            # Kodi can announce AV startup before the stream duration is available.
+            # Keep enforcing timestamp-based filters; never wait by playing unfiltered.
+            if self.duration_ready:
+                raise FilterError('Player lost the movie duration during playback')
+            if now - self.started_at >= STARTUP_TIMING_GRACE:
+                raise FilterError('Movie duration was still unavailable after 5 seconds; try another source')
+        else:
+            self.duration_ready = True
+        if duration > 0 and any(end > duration for ranges in self.timeline.values() for _, end in ranges):
             raise FilterError('Filters extend beyond this video; check the edition and timing')
         target = skip_target(self.timeline, position)
+        if self.seek_guard:
+            start, end, attempts = self.seek_guard
+            # Keep the attempt budget through clock bounce around the endpoint.
+            # Reset only after clear forward progress or a rewind before the cut.
+            if position >= end + SEEK_CLEARANCE or position < start:
+                self.seek_guard = None
         if self.pending:
             deadline, previous_target = self.pending
             if target is None or position >= previous_target:
@@ -333,11 +403,23 @@ class PlaybackFilter:
                 return
         if target is not None:
             self._mute(True)
+            if self.seek_guard and self.seek_guard[1] == target:
+                start, end, attempts = self.seek_guard
+                attempts += 1
+            else:
+                start = next(start for start, end in self.timeline['skip'] if end == target)
+                attempts = 1
+            if attempts > MAX_SEEK_ATTEMPTS:
+                raise FilterError('Repeated seeks landed in the same filtered scene; try another source')
+            self.seek_guard = (start, target, attempts)
+            # A stream may repeatedly land just before the exact requested time.
+            # Retry up to one second farther ahead, without shortening any filter.
+            seek_to = target + (attempts - 1) * SEEK_RETRY_STEP
             self.pending = (now + 2, target)
-            if target >= duration:
+            if duration > 0 and seek_to >= duration:
                 self.backend.stop()
             else:
-                self.backend.seek(target)
+                self.backend.seek(seek_to)
         else:
             self._mute(any(start <= position < end for start, end in self.timeline['mute']))
 

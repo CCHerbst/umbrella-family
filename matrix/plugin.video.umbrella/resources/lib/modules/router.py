@@ -15,6 +15,9 @@ def router(argv2):
 		log_utils.error()
 		params = {}
 	action = params.get('action')
+	if action == 'familyCaptureTest':
+		from resources.lib.modules.family_filter_reference import capture_probe
+		return capture_probe()
 	if action in ('play_URL', 'play_All', 'play_EpisodesList'):
 		from resources.lib.modules.family_filter_kodi import block_direct
 		if block_direct(): return

@@ -189,6 +189,8 @@ class AddonCheckUpdate:
 			import re
 			import requests
 			local_version = control.getUmbrellaVersion() # 5 char max so pre-releases do try to compare more chars than github version 6.5.941
+			if '+family.' in local_version:
+				return control.log('[ Umbrella Family ] Manual ZIP build; skipping upstream update notification', LOGINFO)
 			if len(local_version) > 6: #test version
 				repo_xml = requests.get('https://raw.githubusercontent.com/umbrellakodi/umbrellakodi.github.io/master/matrix/plugin.video.umbrella/addon.xml')
 			else:
@@ -227,7 +229,7 @@ class VersionIsUpdateCheck:
 				window.setProperty('umbrella.updated', 'true')
 				curVersion = control.getUmbrellaVersion()
 				clearDB_version = '6.7.68' # set to desired version to force any db clearing needed
-				do_cacheClear = (int(oldVersion.replace('.', '')) < int(clearDB_version.replace('.', '')) <= int(curVersion.replace('.', '')))
+				do_cacheClear = (int(oldVersion.split('+family.', 1)[0].replace('.', '')) < int(clearDB_version.replace('.', '')) <= int(curVersion.split('+family.', 1)[0].replace('.', '')))
 				if do_cacheClear:
 					clr_fanarttv = False
 					cache.clrCache_version_update(clr_providers=True, clr_metacache=False, clr_cache=False, clr_search=False, clr_bookmarks=False)
@@ -300,7 +302,10 @@ try:
 		control.setSetting('scrobble', _scrobble_map[_scrobble_val]) # sync display label with backing integer on upgrade
 	kodiVersion = control.getKodiVersion(full=True)
 	addonVersion = control.getUmbrellaVersion()
-	if len(str(control.getUmbrellaVersion())) > 6:
+	if '+family.' in addonVersion:
+		repoVersion = 'local development'
+		repoName = 'Umbrella Family (manual ZIP)'
+	elif len(str(control.getUmbrellaVersion())) > 6:
 		repoVersion = control.addon('repository.umbrellakodi').getAddonInfo('version')
 		repoName = 'repository.umbrellakodi'
 		testUmbrella = True

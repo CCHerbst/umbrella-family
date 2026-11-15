@@ -101,11 +101,19 @@ bookmarks
 bookmarks.auto
 family.enabled
 family.cleanstream
+family.show_status
+family.preferred
+family.remember_timing
+family.capture_test
 family.server
 family.folder
+family.scene_offset
+family.subtitle_offset
 family.padding
 family.mute
 family.subtitles
+family.subtitle_source
+family.subtitle_language
 family.words
 family.nudity
 family.sex
@@ -437,6 +445,13 @@ def parse_preferences(content, types):
         raise ValueError('Invalid preference settings')
     result = {}
     for key, value in values.items():
+        # Release packages isolate settings/property namespaces. Accept legacy
+        # exported preferences without changing the account consent allowlist.
+        if key not in ALLOWED_SETTINGS:
+            old = 'umbrella' + '.'
+            new = 'umbrellafamily' + '.'
+            if key.startswith(old) or key.startswith('context.' + old):
+                key = key.replace(old, new, 1)
         # Ignore account fields even if someone inserts them into a backup.
         if key not in ALLOWED_SETTINGS or key not in types: continue
         if not isinstance(value, str): raise ValueError('Invalid preference value')
@@ -552,7 +567,7 @@ ACCOUNT_FIELDS = {
     'filepursuit': 'filepursuittoken',
     'gdrive': 'gdrivetoken',
     'plexshare': 'plexsharetoken plex.client_id plex.device_id plexshare.sourceTitle plexshare.accessToken plexshare.url',
-    'opensubs': 'opensubsusername opensubspassword opensubstoken',
+    'opensubs': 'opensubsusername opensubspassword opensubstoken family.subtitle_api_key',
     'tmdb': 'tmdb.apikey tmdb.baseaddress tmdbusername tmdbpassword tmdb.sessionid tmdb.v4.readtoken tmdb.v4.accesstoken tmdb.v4.accountid',
     'fanart': 'fanart_tv.api_key',
 }
@@ -581,6 +596,7 @@ def account_dependencies(get_setting, preferences):
     for account in ('realdebrid', 'alldebrid', 'premiumize', 'offcloud', 'torbox', 'easynews', 'filepursuit', 'gdrive', 'plexshare'):
         if preferences.get(account + '.enable') == 'true': add(account, 'Enabled source provider')
     if preferences.get('subtitles') == 'true': add('opensubs', 'Subtitle downloads')
+    if preferences.get('family.subtitle_source') == '1': add('opensubs', 'Family pre-playback subtitle downloads')
     # User API keys affect metadata even when no tracking account is selected.
     if get_setting('tmdb.apikey') or get_setting('tmdb.v4.accesstoken'):
         add('tmdb', 'Custom metadata API/account')
@@ -594,7 +610,9 @@ def dependent_keys(account, preferences, get_setting):
     keys.add(account + '.enable')
     for key in SELECTORS:
         if SERVICE_IDS.get(get_setting(key)) == account: keys.add(key)
-    if account == 'opensubs': keys.update(key for key in preferences if key.startswith('subtitles'))
+    if account == 'opensubs':
+        keys.update(key for key in preferences if key.startswith('subtitles'))
+        keys.add('family.subtitle_source')
     if account == 'fanart': keys.update(('enable.fanarttv', 'prefer.fanarttv'))
     return keys
 
@@ -621,7 +639,10 @@ def parse_backup(content, types):
     data = json.loads(content)
     if not isinstance(data, dict): raise ValueError('Invalid backup')
     if data.get('version') == 1:
-        return parse_preferences(content, types), {}
+        values = parse_preferences(content, types)
+        # Preference-only backups do not consent to transferring account access.
+        if values.get('family.subtitle_source') == '1': values.pop('family.subtitle_source')
+        return values, {}
     if data.get('format') != FORMAT or type(data.get('version')) is not int or data['version'] != 2:
         raise ValueError('Unsupported backup')
     settings = data.get('settings')
@@ -643,6 +664,8 @@ def parse_backup(content, types):
     for account in account_dependencies(values.get, values):
         if account not in validated or not account_ready(account, validated[account].get):
             for key in dependent_keys(account, values, values.get): values.pop(key, None)
+    if values.get('family.subtitle_source') == '1' and not validated.get('opensubs', {}).get('family.subtitle_api_key', '').strip():
+        values.pop('family.subtitle_source')
     return values, validated
 
 

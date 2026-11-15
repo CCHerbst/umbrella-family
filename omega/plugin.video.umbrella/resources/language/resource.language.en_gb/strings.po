@@ -6394,11 +6394,11 @@ msgid "Family Filters (beta)"
 msgstr ""
 
 msgctxt "#40901"
-msgid "Enable family filters for movie streams"
+msgid "Enable family filters for movies and individual episodes"
 msgstr ""
 
 msgctxt "#40902"
-msgid "Review a filter before each movie. Missing filters, episodes, and unsupported playback routes are blocked. Filtering is experimental and can briefly expose content during startup or seeking. It is not a guaranteed child-safety control."
+msgid "Review a filter before each movie or individual episode. Episodes require explicit file identity confirmation; automatic next-episode playback is disabled. Missing filters and unsupported routes are blocked. Experimental: content can briefly appear during startup or seeking. Not a child-safety guarantee."
 msgstr ""
 
 msgctxt "#40903"
@@ -6434,11 +6434,11 @@ msgid "Subtitles are hidden during silenced intervals. Otherwise audio-only filt
 msgstr ""
 
 msgctxt "#40911"
-msgid "Also silence words from an SRT subtitle file"
+msgid "Also silence words from SRT or WebVTT subtitles"
 msgstr ""
 
 msgctxt "#40912"
-msgid "After choosing scene filters, choose a matching SRT file. Whole caption intervals containing blocked words are silenced. Embedded/live closed captions and audible bleeps are not supported."
+msgid "After choosing scene filters, choose matching SRT or full-video WebVTT subtitles. Whole caption intervals containing blocked words are silenced. Embedded/live closed captions and audible bleeps are not supported."
 msgstr ""
 
 msgctxt "#40913"
@@ -6449,8 +6449,28 @@ msgctxt "#40914"
 msgid "Literal whole words and phrases, ignoring case. Add inflections and spellings explicitly. Subtitles must match the movie and spoken language. Caption omissions can miss words."
 msgstr ""
 
+msgctxt "#40915"
+msgid "Default scene timing offset (seconds)"
+msgstr ""
+
+msgctxt "#40916"
+msgid "Default subtitle timing offset (seconds)"
+msgstr ""
+
+msgctxt "#40917"
+msgid "Use 0 for unchanged timing, positive seconds for later, or negative seconds for earlier (-3600 to 3600). Choose Adjust timing during review. Overrides are saved only if Remember timing is enabled; the global defaults never change."
+msgstr ""
+
 msgctxt "#40920"
 msgid "Off"
+msgstr ""
+
+msgctxt "#40918"
+msgid "Show CleanStream / VideoSkip availability above sources"
+msgstr ""
+
+msgctxt "#40919"
+msgid "Checks CleanStream movies and VideoSkip movies/exact episodes in the background with local caching. Sends the movie/show title to VideoSkip search; IMDb and episode identity are verified locally. No stream URLs are sent. Availability does not verify edition, timing or coverage. Disable to avoid browsing-time lookups. Source context menu offers read-only VideoSkip edition/notes inspection."
 msgstr ""
 
 msgctxt "#40921"
@@ -6491,4 +6511,104 @@ msgstr ""
 
 msgctxt "#40936"
 msgid "Other / unclassified filters"
+msgstr ""
+
+msgctxt "#40940"
+msgid "Preferred filter source"
+msgstr ""
+
+msgctxt "#40941"
+msgid "Skip the provider chooser, not filter review. CleanStream is movie-only. VideoSkip supports downloaded files or user-initiated online title search, including exact episodes. An unavailable preferred provider stops playback rather than silently switching."
+msgstr ""
+
+msgctxt "#40942"
+msgid "Ask each time"
+msgstr ""
+
+msgctxt "#40943"
+msgid "CleanStream (movies only)"
+msgstr ""
+
+msgctxt "#40944"
+msgid "VideoSkip file"
+msgstr ""
+
+msgctxt "#40945"
+msgid "Imported EDL / MCF / VideoSkip file"
+msgstr ""
+
+msgctxt "#40946"
+msgid "Subtitle word silencing only"
+msgstr ""
+
+msgctxt "#40947"
+msgid "Remember timing for this exact stream and filter revision"
+msgstr ""
+
+msgctxt "#40948"
+msgid "Off by default. Saves approved offsets locally under a hash of stream identity and filter/subtitle content. Changed signed URLs cause a cache miss. Saved offsets are not proof of an edition match; review is still required. Forget saved timing from Adjust timing."
+msgstr ""
+
+msgctxt "#40949"
+msgid "Test frame capture (while a video is playing)"
+msgstr ""
+
+msgctxt "#40950"
+msgid "Read-only device diagnostic. It does not sync filters, change acceleration, save images or upload anything. Experimental reference matching is available in Parent Audit when captures work; this diagnostic does not verify matching accuracy."
+msgstr ""
+
+msgctxt "#40951"
+msgid "Parent audit - next playback only (UNFILTERED)"
+msgstr ""
+
+msgctxt "#40952"
+msgid "Enable Family Filters first. Audit plays all original content for an adult, without skipping, muting or hiding captions. Current settings marks selected intervals; All marked content includes disabled categories. Choice resets on the next title/source preparation, even if cancelled. Explicit confirmation is required. Next/Previous jumps to 3 seconds before marked intervals; Back stops. Not PIN-protected and not a safety certification."
+msgstr ""
+
+msgctxt "#40953"
+msgid "Off - normal filtering"
+msgstr ""
+
+msgctxt "#40954"
+msgid "Audit current settings (UNFILTERED)"
+msgstr ""
+
+msgctxt "#40955"
+msgid "Audit all marked content (UNFILTERED)"
+msgstr ""
+
+msgctxt "#40956"
+msgid "VideoSkip online exchange"
+msgstr ""
+
+msgctxt "#40957"
+msgid "Subtitle source for word silencing"
+msgstr ""
+
+msgctxt "#40958"
+msgid "Manual by default. Online lookup sends the movie/show IMDb ID, episode numbers and language to OpenSubtitles before playback. Select an edition and approve the quota-counted download, then review filters. Timing is not verified. Requires your configured Family API key and OpenSubtitles login under Subtitles. No stream URL is sent."
+msgstr ""
+
+msgctxt "#40959"
+msgid "Choose a local SRT / WebVTT file"
+msgstr ""
+
+msgctxt "#40960"
+msgid "Find and download from OpenSubtitles"
+msgstr ""
+
+msgctxt "#40961"
+msgid "Family subtitle language code"
+msgstr ""
+
+msgctxt "#40962"
+msgid "Use the spoken audio's language code, for example en, es, fr or pt-br. Your word list must match that language. No automatic language fallback, translation, subtitle timing alignment or embedded caption extraction."
+msgstr ""
+
+msgctxt "#40963"
+msgid "OpenSubtitles API key for Family downloads"
+msgstr ""
+
+msgctxt "#40964"
+msgid "A separately configured application API key; the upstream Umbrella shared key is not used by Family downloads. Requires API access plus your OpenSubtitles username/password in the Subtitles category. Keys are local credentials, not encrypted by Kodi; never share settings files. Exported only with explicit OpenSubtitles account consent."
 msgstr ""

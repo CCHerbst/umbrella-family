@@ -1,0 +1,171 @@
+<?xml version='1.0' encoding='utf-8'?>
+<window type="dialog">
+    <defaultcontrol always="true">100</defaultcontrol>
+    <controls>
+        <control type="image">
+            <left>60</left>
+            <top>635</top>
+            <width>1800</width>
+            <height>400</height>
+            <texture colordiffuse="EE202020">common/umbwhite.png</texture>
+        </control>
+        <control type="textbox">
+            <left>80</left>
+            <top>650</top>
+            <width>1460</width>
+            <height>90</height>
+            <font>font20</font>
+            <textcolor>FFFFFFFF</textcolor>
+            <label>$INFO[Window().Property(family.playback.status)]</label>
+        </control>
+        <control type="label">
+            <left>1550</left>
+            <top>660</top>
+            <width>285</width>
+            <height>50</height>
+            <font>font20</font>
+            <align>right</align>
+            <label>$INFO[Player.Time] / $INFO[Player.Duration]</label>
+        </control>
+        <control type="button" id="100">
+            <left>80</left>
+            <top>850</top>
+            <width>420</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Play / pause</label>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+            <onleft>103</onleft>
+            <onright>101</onright>
+            <onup>108</onup>
+            <ondown>104</ondown>
+        </control>
+        <control type="button" id="101">
+            <left>525</left>
+            <top>850</top>
+            <width>420</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Back 10 seconds</label>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+            <onleft>100</onleft>
+            <onright>102</onright>
+            <onup>108</onup>
+            <ondown>105</ondown>
+        </control>
+        <control type="button" id="102">
+            <left>970</left>
+            <top>850</top>
+            <width>420</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Forward 30 seconds</label>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+            <onleft>101</onleft>
+            <onright>103</onright>
+            <onup>109</onup>
+            <ondown>106</ondown>
+        </control>
+        <control type="button" id="103">
+            <left>1415</left>
+            <top>850</top>
+            <width>420</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Next filter interval</label>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+            <onleft>102</onleft>
+            <onright>100</onright>
+            <onup>109</onup>
+            <ondown>107</ondown>
+        </control>
+        <control type="button" id="104">
+            <left>80</left>
+            <top>940</top>
+            <width>420</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Filter details</label>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+            <onleft>107</onleft>
+            <onright>105</onright>
+            <onup>100</onup>
+            <ondown>100</ondown>
+        </control>
+        <control type="button" id="105">
+            <left>525</left>
+            <top>940</top>
+            <width>420</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Kodi controls</label>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+            <onleft>104</onleft>
+            <onright>106</onright>
+            <onup>101</onup>
+            <ondown>101</ondown>
+        </control>
+        <control type="button" id="106">
+            <left>970</left>
+            <top>940</top>
+            <width>420</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Hide controls</label>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+            <onleft>105</onleft>
+            <onright>107</onright>
+            <onup>102</onup>
+            <ondown>102</ondown>
+        </control>
+        <control type="button" id="107">
+            <left>1415</left>
+            <top>940</top>
+            <width>420</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Stop playback</label>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+            <onleft>106</onleft>
+            <onright>104</onright>
+            <onup>103</onup>
+            <ondown>103</ondown>
+        </control>
+        <control type="button" id="108">
+            <left>80</left>
+            <top>755</top>
+            <width>865</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>$INFO[Window().Property(family.playback.toggle)]</label>
+            <onleft>109</onleft>
+            <onright>109</onright>
+            <onup>104</onup>
+            <ondown>100</ondown>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+        </control>
+        <control type="button" id="109">
+            <left>970</left>
+            <top>755</top>
+            <width>865</width>
+            <height>65</height>
+            <font>font20</font>
+            <label>Parent Audit (unfiltered)</label>
+            <onleft>108</onleft>
+            <onright>108</onright>
+            <onup>106</onup>
+            <ondown>102</ondown>
+            <texturefocus colordiffuse="EE375A78">common/umbwhite.png</texturefocus>
+            <texturenofocus colordiffuse="DD303030">common/umbwhite.png</texturenofocus>
+        </control>
+    </controls>
+</window>

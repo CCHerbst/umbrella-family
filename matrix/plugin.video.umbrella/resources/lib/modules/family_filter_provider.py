@@ -9,6 +9,17 @@ from urllib.parse import urlsplit
 from resources.lib.modules.family_filters import FilterError, MAX_BYTES, parse_cleanstream
 
 
+class NoFilters(FilterError):
+    pass
+
+
+def parse_movie_response(data, imdb):
+    # Empty filters mean missing coverage only if the identity/type are correct.
+    if isinstance(data, dict) and data.get('imdbId') == imdb and data.get('type') == 'movie' and data.get('segments') == []:
+        raise NoFilters('No CleanStream filters found for this movie')
+    return parse_cleanstream(data, imdb)
+
+
 def fetch_cleanstream(base_url, imdb, cache_path, request_get=None):
     if not re.fullmatch(r'tt\d{7,10}', str(imdb)):
         raise FilterError('CleanStream requires an IMDb movie ID')
@@ -25,7 +36,7 @@ def fetch_cleanstream(base_url, imdb, cache_path, request_get=None):
             db.execute('DELETE FROM filters WHERE fetched < ?', (time.time() - 86400,))
             cached = db.execute('SELECT body FROM filters WHERE url=?', (key,)).fetchone()
         if cached:
-            return parse_cleanstream(json.loads(cached[0]), imdb)
+            return parse_movie_response(json.loads(cached[0]), imdb)
     except (sqlite3.Error, ValueError):
         pass  # A cache failure must never turn a valid network result into unfiltered playback.
     if request_get is None:
@@ -35,7 +46,7 @@ def fetch_cleanstream(base_url, imdb, cache_path, request_get=None):
     try:
         response = request_get(key, timeout=(3.05, 6.05), stream=True, allow_redirects=False)
         if response.status_code == 404:
-            raise FilterError('No CleanStream filters found for this movie')
+            raise NoFilters('No CleanStream filters found for this movie')
         if response.status_code != 200:
             raise FilterError('CleanStream is unavailable (HTTP %s)' % response.status_code)
         chunks, size, started = [], 0, time.monotonic()
@@ -45,7 +56,7 @@ def fetch_cleanstream(base_url, imdb, cache_path, request_get=None):
                 raise FilterError('CleanStream response exceeded the size or time limit')
             chunks.append(chunk)
         body = b''.join(chunks).decode('utf-8')
-        result = parse_cleanstream(json.loads(body), imdb)
+        result = parse_movie_response(json.loads(body), imdb)
     except FilterError:
         raise
     except Exception:
@@ -61,3 +72,32 @@ def fetch_cleanstream(base_url, imdb, cache_path, request_get=None):
     except sqlite3.Error:
         pass
     return result
+
+
+def availability(base_url, imdb, cache_path):
+    """Read-only title status, never evidence that a particular release matches."""
+    key = base_url.strip().rstrip('/') + '/api/filters/' + str(imdb)
+    lifetimes = {'available': 86400, 'missing': 600, 'unavailable': 60}
+    now = time.time()
+    try:
+        with sqlite3.connect(cache_path, timeout=2) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS filter_status (url TEXT PRIMARY KEY, fetched REAL, state TEXT)')
+            db.execute('DELETE FROM filter_status WHERE fetched < ?', (now - 86400,))
+            cached = db.execute('SELECT fetched, state FROM filter_status WHERE url=?', (key,)).fetchone()
+        if cached and cached[1] in lifetimes and 0 <= now - cached[0] < lifetimes[cached[1]]:
+            return cached[1]
+    except (sqlite3.Error, TypeError, ValueError):
+        pass
+    try:
+        fetch_cleanstream(base_url, imdb, cache_path)
+        state = 'available'
+    except NoFilters:
+        state = 'missing'
+    except Exception:
+        state = 'unavailable'
+    try:
+        with sqlite3.connect(cache_path, timeout=2) as db:
+            db.execute('INSERT OR REPLACE INTO filter_status VALUES (?, ?, ?)', (key, now, state))
+    except sqlite3.Error:
+        pass
+    return state

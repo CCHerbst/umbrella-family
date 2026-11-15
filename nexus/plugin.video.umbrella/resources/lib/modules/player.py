@@ -335,6 +335,10 @@ class Player(xbmc.Player):
 
 			from resources.lib.modules.family_filter_kodi import prepare
 			self.family_filter = prepare(self, url)
+			if self.family_filter:
+				# Finish dialog cleanup BEFORE resolving playback. The AV callback
+				# can immediately open Parent Audit; late close-all would kill it.
+				control.execute('Dialog.Close(all,true)', True)
 			item.setProperty('IsPlayable', 'true')
 			if self.family_filter:
 				# Keep filtered movie sessions isolated from stale/direct playlist entries.
@@ -712,7 +716,7 @@ class Player(xbmc.Player):
 		for i in range(0, 500):
 			if self.isPlayback():
 				# skip closeAll when window_monitor owns the source dialog â€” avoids "Window id does not exist" crash in skins with timers (e.g. Arctic Fuse 2)
-				if homeWindow.getProperty('umbrella.window_keep_alive') != 'true':
+				if not self.family_filter and homeWindow.getProperty('umbrella.window_keep_alive') != 'true':
 					control.closeAll()
 				break
 			if self.onPlayBackStopped_ran:
@@ -1084,7 +1088,10 @@ class Player(xbmc.Player):
 					if resume_item: self.offset = resume_item['position_seconds']
 				except: pass
 			self.playback_resumed = self._seek_resume()
-		if getSetting('subtitles') == 'true': Subtitles().get(self.title, self.year, self.imdb, self.season, self.episode, premiered=self.meta.get('premiered') or self.meta.get('firstaired'))
+		# Family subtitles are prepared/reviewed before playback. The legacy
+		# downloader must not consume another quota entry or race subtitle hiding.
+		if getSetting('subtitles') == 'true' and not self.family_filter:
+			Subtitles().get(self.title, self.year, self.imdb, self.season, self.episode, premiered=self.meta.get('premiered') or self.meta.get('firstaired'))
 		if self.onPlayBackStopped_ran or self.scrobble_sent or not self.isPlayingVideo(): return
 		try:
 			self.current_time = self.getTime()

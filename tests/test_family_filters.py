@@ -1,5 +1,6 @@
 """Run with: python3 -m unittest discover -s tests -v"""
 import ast
+import base64
 import importlib
 import json
 from pathlib import Path
@@ -12,6 +13,8 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'omega/plugin.video.umbrella'))
 from resources.lib.modules import family_filters as f
+from resources.lib.modules import family_filter_provider as provider
+from resources.lib.modules import family_filter_timing as timing
 from resources.lib.modules.family_filter_provider import fetch_cleanstream
 
 
@@ -51,7 +54,10 @@ class Formats(unittest.TestCase):
         text = ('0:00:00\nSource description\n\n1\n0:00:10 --> 0:00:12\nprofanity 3 mute\n\n'
                 '2\n0:00:20 --> 0:00:22\nviolence 2 blur\n\n{"local": 1}\n\ndata:image/jpeg;base64,abc')
         result = f.parse_skp(text)
-        self.assertEqual(result['segments'][0]['start'], 11)
+        self.assertEqual(result['segments'][0]['start'], 10)
+        self.assertEqual(result['metadata']['source_offsets'], {'local': 1})
+        self.assertEqual(result['metadata']['reference']['time'], 0)
+        self.assertIn('data:image/jpeg', result['metadata']['reference']['image'])
         self.assertEqual(result['segments'][0]['action'], 'mute')
         self.assertEqual(result['segments'][1]['action'], 'skip')
 
@@ -87,6 +93,31 @@ class Formats(unittest.TestCase):
         self.assertEqual(len(data['segments']), 1)
         self.assertEqual(f.subtitle_mutes('0:01 --> 0:02\nhello', '.*')['segments'], [])
 
+    def test_webvtt_identifiers_settings_and_notes(self):
+        text = ('WEBVTT\n\nNOTE a comment\nnot a cue\n\nSTYLE\n::cue {color: red}\n\n'
+                'some-id\n00:04.000 --> 00:06.000 align:start position:10%\n<v Alice>DAMN</v>\n\n'
+                '00:07.000 --> 00:09.000\nhello')
+        result = f.subtitle_mutes(text, 'damn')
+        self.assertEqual([(x['start'], x['end']) for x in result['segments']], [(4, 6)])
+        self.assertEqual(result['metadata']['format'], 'WebVTT')
+
+    def test_webvtt_unsafe_or_malformed_timing_rejected(self):
+        for text in ('WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00.000,MPEGTS:900000\n\n00:01 --> 00:02\ndamn',
+                     'WEBVTT\n\n00:01 --> \ndamn', 'WEBVTT\n00:01 --> 00:02\ndamn',
+                     'WEBVTT\n\n00:03 --> 00:02\ndamn'):
+            with self.subTest(text=text), self.assertRaises(f.FilterError):
+                f.subtitle_mutes(text, 'damn')
+
+    def test_revision_changes_when_source_file_changes(self):
+        first = f.parse_file('1 2 0', '.edl')['metadata']['fingerprint']
+        second = f.parse_file('1 3 0', '.edl')['metadata']['fingerprint']
+        self.assertNotEqual(first, second)
+
+    def test_episode_mcf_metadata_preserved(self):
+        result = f.parse_mcf('WEBVTT MovieContentFilter 1.1.0\n\nNOTE\ntype episode\nseason 2\nepisode 3\n\n'
+                             '1 --> 2\nlanguage=high=audio')
+        self.assertEqual(result['metadata']['episode'], '3')
+
     def test_malformed_subtitles_fail_and_empty_matches_do_not_certify(self):
         with self.assertRaises(f.FilterError):
             f.subtitle_mutes('1\nbad timing\ndamn', 'damn')
@@ -99,6 +130,81 @@ class Formats(unittest.TestCase):
     def test_limits(self):
         with self.assertRaises(f.FilterError):
             f.parse_file('x' * (f.MAX_BYTES + 1), '.edl')
+
+
+class Timing(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = str(Path(self.temp.name) / 'timing.db')
+        self.data = f.parse_file('10 15 0', '.edl')
+
+    def test_roundtrip_forget_and_unknown(self):
+        self.assertIsNone(timing.read_timing(self.path, 'unknown'))
+        self.assertTrue(timing.save_timing(self.path, 'key', 1.25, -0.5))
+        self.assertEqual(timing.read_timing(self.path, 'key'), (1.25, -0.5))
+        self.assertTrue(timing.forget_timing(self.path, 'key'))
+        self.assertIsNone(timing.read_timing(self.path, 'key'))
+
+    def test_timing_key_binds_stream_identity_revision_and_subtitles(self):
+        identity = ['episode', 'tt1234567', 'show', 1, 2]
+        key = timing.timing_key('https://example/a?token=secret', identity, self.data)
+        cases = [timing.timing_key('https://example/b?token=secret', identity, self.data),
+                 timing.timing_key('https://example/a?token=new', identity, self.data),
+                 timing.timing_key('https://example/a?token=secret', identity[:-1] + [3], self.data),
+                 timing.timing_key('https://example/a?token=secret', identity, f.parse_file('10 16 0', '.edl')),
+                 timing.timing_key('https://example/a?token=secret', identity, self.data,
+                                  f.subtitle_mutes('10 --> 12\ndamn', 'damn'))]
+        self.assertTrue(all(other != key for other in cases))
+        self.assertEqual(len(key), 64)
+        timing.save_timing(self.path, key, 0, 0)
+        self.assertNotIn(b'secret', Path(self.path).read_bytes())
+
+    def test_unwritable_cache_and_invalid_offsets(self):
+        invalid = str(Path(self.temp.name) / 'missing' / 'cache.db')
+        self.assertFalse(timing.save_timing(invalid, 'key', 0, 0))
+        self.assertIsNone(timing.read_timing(invalid, 'key'))
+        for value in ('nan', 'inf', 3601, -3601):
+            with self.assertRaises(f.FilterError):
+                timing.save_timing(self.path, 'key', value, 0)
+
+    def test_episode_identity_rejects_contradictions_and_show_id_as_episode(self):
+        for metadata, filename in [({'type': 'movie'}, ''), ({'season': 3}, ''), ({'episode': 4}, ''),
+                                   ({'showimdb': 'tt7654321'}, ''), ({'imdb': 'tt1234567'}, ''),
+                                   ({}, 'Show.S02E04.edl'), ({}, 'Show.S02E03E04.skp'),
+                                   ({}, 'Show.S02E03-04.mkv')]:
+            with self.subTest(metadata=metadata, filename=filename), self.assertRaises(f.FilterError):
+                timing.validate_identity('episode', 'tt1234567', 2, 3, metadata, filename)
+        timing.validate_identity('episode', 'tt1234567', 2, 3,
+                                 {'imdb': 'tt7654321', 'season': '2', 'episode': '3'},
+                                 'Show.S02E03.skp', 'tt7654321')
+
+    def test_movie_cannot_use_episode_filter(self):
+        with self.assertRaises(f.FilterError):
+            timing.validate_identity('movie', 'tt1234567', None, None, {'type': 'episode'})
+
+    def test_season_zero_supported_but_episode_zero_or_combined_rejected(self):
+        timing.validate_identity('episode', 'tt1234567', 0, 1, {})
+        for season, episode in [(1, 0), ('1-2', 1), (1, '2/3'), (None, 1)]:
+            with self.assertRaises(f.FilterError):
+                timing.validate_identity('episode', 'tt1234567', season, episode, {})
+
+    def test_alignment_and_drift_rejection(self):
+        self.assertEqual(timing.alignment_offset(10, '00:12.5'), 2.5)
+        self.assertEqual(timing.alignment_offset(10, '12.5', '10:00', '10:02.6'), 2.5)
+        for args in [(10, '12.5', '10:00', '10:05'), (10, '12.5', '20', '22.5'), (10, 'nan')]:
+            with self.assertRaises(f.FilterError):
+                timing.alignment_offset(*args)
+
+    def test_reference_image_bounds(self):
+        raw = (ROOT / 'omega/plugin.video.umbrella/resources/skins/Default/media/common/umbwhite.png').read_bytes()
+        uri = 'data:image/png;base64,' + base64.b64encode(raw).decode()
+        self.assertEqual(timing.reference_image(uri), (raw, 'png'))
+        for bad in ('https://example/shot.png', 'data:image/svg+xml;base64,PHN2Zz4=',
+                    'data:image/jpeg;base64,YWJj', 'data:image/png;base64,%%%%',
+                    'data:image/png;base64,' + 'A' * 700001):
+            with self.subTest(bad=bad[:40]), self.assertRaises(f.FilterError):
+                timing.reference_image(bad)
 
 
 class Timeline(unittest.TestCase):
@@ -146,7 +252,68 @@ class Playback(unittest.TestCase):
         self.engine.tick(15, 100, .1)
         self.assertFalse(self.backend.audio)
         self.engine.tick(12, 100, 1)
+        self.assertEqual(self.backend.seeks, [15, 15.5])
+
+    def test_princess_bride_endpoint_bounce_is_bounded(self):
+        engine = f.PlaybackFilter({'skip': [(251.72, 256.87)], 'mute': []}, self.backend)
+        for i, position in enumerate((252, 257, 256, 257, 256, 257)):
+            engine.tick(position, 6000, i * .25)
+        with self.assertRaisesRegex(f.FilterError, 'Repeated seeks'):
+            engine.tick(256, 6000, 1.5)
+        self.assertEqual(self.backend.seeks, [256.87, 257.37, 257.87])
+        self.assertTrue(self.backend.audio)
+        self.assertFalse(self.backend.captions)
+
+    def test_retry_can_clear_the_boundary(self):
+        self.engine.tick(11, 100, 0)
+        self.engine.tick(15, 100, .1)
+        self.engine.tick(14.9, 100, .2)
+        self.engine.tick(15.5, 100, .3)
+        self.engine.tick(17, 100, 2)
+        self.assertEqual(self.backend.seeks, [15, 15.5])
+        self.assertIsNone(self.engine.seek_guard)
+        self.assertFalse(self.backend.audio)
+
+    def test_rewind_before_cut_resets_attempt_budget(self):
+        self.engine.tick(11, 100, 0)
+        self.engine.tick(15, 100, .1)
+        self.engine.tick(9, 100, .2)
+        self.engine.tick(11, 100, 1)
         self.assertEqual(self.backend.seeks, [15, 15])
+
+    def test_progress_past_cut_rearms_for_later_rewind(self):
+        self.engine.tick(11, 100, 0)
+        self.engine.tick(17, 100, .1)
+        self.engine.tick(12, 100, 1)
+        self.assertEqual(self.backend.seeks, [15, 15])
+
+    def test_bounce_budget_does_not_reset_just_because_time_passes(self):
+        self.engine.tick(11, 100, 0)
+        self.engine.tick(15, 100, .1)
+        self.engine.tick(14.9, 100, 100)
+        self.engine.tick(15, 100, 100.1)
+        self.engine.tick(14.9, 100, 200)
+        self.engine.tick(15, 100, 200.1)
+        with self.assertRaisesRegex(f.FilterError, 'Repeated seeks'):
+            self.engine.tick(14.9, 100, 300)
+        self.assertEqual(len(self.backend.seeks), 3)
+
+    def test_retry_overlapping_next_cut_does_not_bypass_it(self):
+        engine = f.PlaybackFilter({'skip': [(10, 15), (15.25, 18)], 'mute': []}, self.backend)
+        engine.tick(11, 100, 0)
+        engine.tick(15, 100, .1)
+        engine.tick(14.9, 100, .2)
+        engine.tick(15.5, 100, .3)
+        self.assertEqual(self.backend.seeks, [15, 15.5, 18])
+        self.assertTrue(self.backend.audio)
+
+    def test_retry_reaching_eof_stops_instead_of_seeking_past_it(self):
+        engine = f.PlaybackFilter({'skip': [(10, 15)], 'mute': []}, self.backend)
+        engine.tick(11, 15.25, 0)
+        engine.tick(15, 15.25, .1)
+        engine.tick(14.9, 15.25, .2)
+        self.assertEqual(self.backend.seeks, [15])
+        self.assertEqual(self.backend.stops, 1)
 
     def test_failed_seek_has_deadline_and_remains_muted(self):
         self.engine.tick(11, 100, 0)
@@ -179,10 +346,111 @@ class Playback(unittest.TestCase):
         self.assertFalse(self.backend.audio)
         self.assertTrue(self.backend.captions)
 
-    def test_wrong_runtime_and_unknown_duration_rejected(self):
-        for duration in (0, 24):
-            with self.subTest(duration=duration), self.assertRaises(f.FilterError):
-                self.engine.tick(0, duration, 0)
+    def test_wrong_runtime_rejected(self):
+        with self.assertRaisesRegex(f.FilterError, 'extend beyond'):
+            self.engine.tick(0, 24, 0)
+
+    def test_zero_startup_duration_recovers(self):
+        self.engine.tick(0, 0, 100)
+        self.engine.tick(1, 0, 101)
+        self.engine.tick(2, 100, 102)
+        self.engine.tick(10, 100, 110)
+        self.assertTrue(self.engine.duration_ready)
+        self.assertEqual(self.backend.seeks, [15])
+
+    def test_unknown_duration_has_bounded_wall_clock_grace(self):
+        self.engine.tick(0, 0, 100)
+        self.engine.tick(0, 0, 104.99)
+        with self.assertRaisesRegex(f.FilterError, 'unavailable after 5 seconds'):
+            self.engine.tick(0, 0, 105)
+
+    def test_opening_skip_applies_before_duration_arrives(self):
+        engine = f.PlaybackFilter({'skip': [(0, 10)], 'mute': []}, self.backend)
+        engine.tick(0, 0, 100)
+        self.assertEqual(self.backend.seeks, [10])
+        self.assertEqual(self.backend.stops, 0)
+        self.assertTrue(self.backend.audio)
+        self.assertFalse(self.backend.captions)
+        engine.tick(10, 100, 100.1)
+        self.assertFalse(self.backend.audio)
+        self.assertTrue(self.backend.captions)
+
+    def test_opening_mute_applies_before_duration_arrives(self):
+        engine = f.PlaybackFilter({'skip': [], 'mute': [(0, 3)]}, self.backend)
+        engine.tick(0, 0, 100)
+        self.assertTrue(self.backend.audio)
+        self.assertFalse(self.backend.captions)
+        engine.tick(3, 0, 103)
+        self.assertFalse(self.backend.audio)
+        self.assertTrue(self.backend.captions)
+
+    def test_unknown_duration_does_not_bypass_seek_deadline(self):
+        self.engine.tick(11, 0, 100)
+        with self.assertRaisesRegex(f.FilterError, 'did not complete'):
+            self.engine.tick(11, 0, 102)
+        self.assertTrue(self.backend.audio)
+
+    def test_delayed_duration_still_checks_all_ranges(self):
+        self.engine.tick(0, 0, 100)
+        with self.assertRaisesRegex(f.FilterError, 'extend beyond'):
+            self.engine.tick(1, 24, 101)
+
+    def test_loss_of_previously_known_duration_stops(self):
+        self.engine.tick(0, 100, 100)
+        with self.assertRaisesRegex(f.FilterError, 'lost the movie duration'):
+            self.engine.tick(1, 0, 100.1)
+
+    def test_invalid_position_is_not_treated_as_startup_grace(self):
+        for value in (-1.001, float('nan'), float('inf'), 86401, True, None):
+            with self.subTest(value=value), self.assertRaisesRegex(f.FilterError, 'playback position'):
+                self.engine.tick(value, 0, 100)
+
+    def test_invalid_duration_is_not_treated_as_startup_grace(self):
+        for value in (-1, float('nan'), float('inf'), 86401, True, None):
+            with self.subTest(value=value), self.assertRaisesRegex(f.FilterError, 'movie duration'):
+                self.engine.tick(0, value, 100)
+
+    def test_reported_negative_preroll_recovers(self):
+        self.engine.tick(-0.132, 0, 100)
+        self.engine.tick(0, 100, 100.1)
+        self.engine.tick(10, 100, 110)
+        self.assertEqual(self.backend.seeks, [15])
+
+    def test_negative_preroll_still_enforces_opening_skip(self):
+        engine = f.PlaybackFilter({'skip': [(0, 10)], 'mute': []}, self.backend)
+        engine.tick(-0.132, 100, 100)
+        self.assertEqual(self.backend.seeks, [10])
+        self.assertTrue(self.backend.audio)
+        self.assertFalse(self.backend.captions)
+        engine.tick(10, 100, 100.1)
+        self.assertFalse(self.backend.audio)
+
+    def test_negative_preroll_still_enforces_opening_mute(self):
+        engine = f.PlaybackFilter({'skip': [], 'mute': [(0, 3)]}, self.backend)
+        engine.tick(-1, 100, 100)
+        self.assertTrue(self.backend.audio)
+        self.assertFalse(self.backend.captions)
+        engine.tick(3, 100, 103)
+        self.assertFalse(self.backend.audio)
+        self.assertTrue(self.backend.captions)
+
+    def test_negative_preroll_does_not_reset_startup_deadline(self):
+        self.engine.tick(-0.132, 100, 100)
+        self.engine.tick(0, 100, 101)
+        self.engine.tick(-0.1, 100, 104.99)
+        with self.assertRaisesRegex(f.FilterError, 'negative playback position after startup'):
+            self.engine.tick(-0.1, 100, 105)
+
+    def test_negative_preroll_does_not_bypass_seek_deadline(self):
+        engine = f.PlaybackFilter({'skip': [(0, 10)], 'mute': []}, self.backend)
+        engine.tick(-0.132, 0, 100)
+        with self.assertRaisesRegex(f.FilterError, 'did not complete'):
+            engine.tick(-0.1, 0, 102)
+        self.assertTrue(self.backend.audio)
+
+    def test_negative_filter_timestamps_remain_invalid(self):
+        with self.assertRaises(f.FilterError):
+            f.parse_edl('-0.132 10 0')
 
     def test_opening_range_and_cut_to_eof(self):
         engine = f.PlaybackFilter({'skip': [(0, 10)], 'mute': []}, self.backend)
@@ -232,6 +500,152 @@ class Provider(unittest.TestCase):
                 fetch_cleanstream(url, imdb, self.cache, self.get)
         self.get.assert_not_called()
 
+    def test_missing_is_distinct_from_failure(self):
+        for status, body, expected in [(404, b'', provider.NoFilters),
+                (200, json.dumps(dict(self.data, segments=[])).encode(), provider.NoFilters),
+                (503, b'', f.FilterError),
+                (200, json.dumps(dict(self.data, imdbId='tt7654321', segments=[])).encode(), f.FilterError)]:
+            self.response.status_code = status
+            self.response.iter_content.return_value = [body]
+            with self.subTest(status=status, body=body), self.assertRaises(expected) as caught:
+                fetch_cleanstream('https://example.com', 'tt1234567', self.cache, self.get)
+            self.assertIs(type(caught.exception), expected)
+
+    def test_status_cache_lifetimes_and_classification(self):
+        for state, error, ttl in [('available', None, 86400),
+                ('missing', provider.NoFilters('missing'), 600),
+                ('unavailable', f.FilterError('failed'), 60)]:
+            url = 'https://%s.example.com' % state
+            with self.subTest(state=state), patch.object(provider, 'fetch_cleanstream', side_effect=error) as fetch:
+                with patch.object(provider.time, 'time', return_value=100000):
+                    self.assertEqual(provider.availability(url, 'tt1234567', self.cache), state)
+                with patch.object(provider.time, 'time', return_value=100000 + ttl - 1):
+                    self.assertEqual(provider.availability(url, 'tt1234567', self.cache), state)
+                fetch.assert_called_once()
+                with patch.object(provider.time, 'time', return_value=100000 + ttl):
+                    self.assertEqual(provider.availability(url, 'tt1234567', self.cache), state)
+                self.assertEqual(fetch.call_count, 2)
+
+    def test_status_keys_include_server_and_movie(self):
+        with patch.object(provider, 'fetch_cleanstream') as fetch:
+            for url, imdb in [('https://a.example.com', 'tt1234567'),
+                              ('https://b.example.com', 'tt1234567'),
+                              ('https://a.example.com', 'tt7654321')]:
+                self.assertEqual(provider.availability(url, imdb, self.cache), 'available')
+            self.assertEqual(fetch.call_count, 3)
+
+    def test_status_works_without_writable_cache(self):
+        with patch.object(provider, 'fetch_cleanstream') as fetch:
+            self.assertEqual(provider.availability('https://example.com', 'tt1234567',
+                str(Path(self.temp.name) / 'nonexistent' / 'cache.db')), 'available')
+            fetch.assert_called_once()
+
+    def test_status_payload_reused_for_playback(self):
+        with patch.dict(sys.modules, {'requests': Mock(get=self.get)}):
+            self.assertEqual(provider.availability('https://example.com', 'tt1234567', self.cache), 'available')
+            result = fetch_cleanstream('https://example.com', 'tt1234567', self.cache)
+        self.assertEqual(len(result['segments']), 1)
+        self.get.assert_called_once()
+
+
+class SourceStatus(unittest.TestCase):
+    def setUp(self):
+        self.values = {'family.enabled': 'true', 'family.cleanstream': 'true', 'family.show_status': 'true'}
+        self.control = Mock(dataPath='/unused')
+        self.control.setting.side_effect = lambda key: self.values.get(key, '')
+        with patch.dict(sys.modules, {'xbmcvfs': Mock(), 'resources.lib.modules.control': self.control}):
+            spec = importlib.util.spec_from_file_location('status_under_test',
+                ROOT / 'omega/plugin.video.umbrella/resources/lib/modules/family_filter_status.py')
+            self.module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.module)
+        self.thread_patch = patch.object(self.module, 'Thread')
+        self.thread = self.thread_patch.start()
+        self.addCleanup(self.thread_patch.stop)
+        self.lookup_patch = patch.object(self.module, 'availability', return_value='available')
+        self.lookup = self.lookup_patch.start()
+        self.addCleanup(self.lookup_patch.stop)
+        self.window = Mock()
+        self.meta = {'imdb': 'tt1234567', 'mediatype': 'movie'}
+
+    def status(self, meta=None):
+        return self.module.SourceStatus(self.window, self.meta if meta is None else meta)
+
+    def last_text(self):
+        return self.window.setProperty.call_args.args[1]
+
+    def test_starts_once_in_background(self):
+        status = self.status()
+        status.start()
+        status.start()
+        self.assertIn('Checking', self.last_text())
+        self.lookup.assert_not_called()
+        self.thread.assert_called_once_with(target=status._lookup, args=('tt1234567',))
+        self.thread.return_value.start.assert_called_once()
+        self.assertTrue(self.thread.return_value.daemon)
+        status._lookup('tt1234567')
+        self.assertIn('timing unverified', self.last_text())
+        self.lookup.assert_called_once_with('https://cleanstream.elfhosted.com', 'tt1234567',
+                                            '/unused/family_filters.db')
+
+    def test_closed_window_cannot_be_updated_by_late_result(self):
+        status = self.status()
+        status.start()
+        status.close()
+        self.window.reset_mock()
+        status._lookup('tt1234567')
+        status.start()
+        self.window.setProperty.assert_not_called()
+        self.thread.return_value.join.assert_not_called()
+
+    def test_episode_identity_never_sent_as_movie(self):
+        for metadata in [dict(self.meta, mediatype='episode'), dict(self.meta, episode=2),
+                         dict(self.meta, mediatype='tvshow'), dict(self.meta, mediatype='season')]:
+            with self.subTest(metadata=metadata):
+                self.status(metadata).start()
+                self.assertIn('CleanStream: unsupported', self.last_text())
+                self.assertIn('exact-episode', self.last_text())
+        self.thread.assert_not_called()
+        self.lookup.assert_not_called()
+
+    def test_disabled_indicator_never_looks_up(self):
+        self.values['family.show_status'] = 'false'
+        self.status().start()
+        self.assertEqual(self.last_text(), '')
+        self.thread.assert_not_called()
+
+    def test_disabled_provider_never_looks_up(self):
+        self.values['family.cleanstream'] = 'false'
+        self.status().start()
+        self.assertIn('disabled', self.last_text())
+        self.thread.assert_not_called()
+
+    def test_invalid_or_absent_identity_never_looks_up(self):
+        for metadata in [None, {}, dict(self.meta, imdb='../other'), dict(self.meta, mediatype='music')]:
+            self.module.SourceStatus(self.window, metadata).start()
+        self.thread.assert_not_called()
+
+    def test_available_does_not_mean_filtering_enabled(self):
+        self.values['family.enabled'] = 'false'
+        self.status()._lookup('tt1234567')
+        self.assertIn('filtering off', self.last_text())
+        self.assertIn('timing unverified', self.last_text())
+
+    def test_missing_and_failure_messages_differ(self):
+        status = self.status()
+        self.lookup.return_value = 'missing'
+        status._lookup('tt1234567')
+        self.assertIn('No CleanStream filters found', self.last_text())
+        self.lookup.side_effect = RuntimeError('failure')
+        status._lookup('tt1234567')
+        self.assertIn('lookup failed', self.last_text())
+
+    def test_metadata_is_copied_and_window_failure_is_harmless(self):
+        status = self.status()
+        self.meta['imdb'] = 'tt7654321'
+        self.window.setProperty.side_effect = RuntimeError('closed')
+        status.start()
+        self.thread.assert_called_once_with(target=status._lookup, args=('tt1234567',))
+
 
 class KodiIntegration(unittest.TestCase):
     def setUp(self):
@@ -246,7 +660,7 @@ class KodiIntegration(unittest.TestCase):
         self.control.setting.side_effect = lambda key: self.values.get(key, '')
         self.control.monitor.abortRequested.return_value = False
         self.control.dialog.input.return_value = '0'
-        self.control.dialog.yesno.return_value = True
+        self.control.dialog.yesnocustom.return_value = 1
         self.xbmc, self.vfs = Mock(), Mock()
         self.stub_modules = patch.dict(sys.modules, {'xbmc': self.xbmc, 'xbmcvfs': self.vfs,
             'resources.lib.modules.control': self.control})
@@ -277,6 +691,344 @@ class KodiIntegration(unittest.TestCase):
         self.control.dialog.select.assert_not_called()
         self.assertFalse(self.kodi.block_direct())
 
+    def test_audit_is_one_shot_and_requires_unfiltered_confirmation(self):
+        self.values.update({'family.audit_next': '2', 'family.preferred': '3', 'family.other': '0',
+                            'family.remember_timing': 'true'})
+        self.import_file('movie.edl', '10 15 0')
+        with patch.object(self.kodi, 'save_timing') as save:
+            session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertIsInstance(session, self.kodi.AuditSession)
+        self.assertEqual(session.timeline, {'skip': [], 'mute': []})
+        self.assertEqual(session.engine.model.rows[0]['action'], None)
+        self.control.setSetting.assert_called_with('family.audit_next', '0')
+        self.assertEqual(self.control.dialog.yesnocustom.call_args.kwargs['yeslabel'], 'Start unfiltered audit')
+        self.assertIn('WILL play', self.control.dialog.yesnocustom.call_args.args[1])
+        self.assertEqual(session.safe_resume(12), 12)
+        save.assert_not_called()
+
+    def test_cancelled_audit_does_not_start_and_still_resets(self):
+        self.values.update({'family.audit_next': '1', 'family.preferred': '3'})
+        self.import_file('movie.edl', '10 15 0')
+        self.control.dialog.yesnocustom.return_value = 0
+        with self.assertRaisesRegex(f.FilterError, 'cancelled'):
+            self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.control.setSetting.assert_called_with('family.audit_next', '0')
+        self.player.play.assert_not_called()
+
+    def test_audit_ticks_never_seek_mute_or_hide_subtitles(self):
+        rows = [dict(start=10, end=15, action='skip', original_action='skip', category='other',
+                     severity='unrated', label='Example', selection='selected', source='test')]
+        session = self.kodi.AuditSession(self.player, {'skip': [(10, 15)], 'mute': []},
+                                         'https://example.com/movie.mkv', rows, 'all')
+        overlay = Mock(ready=True, window_id=13001)
+        session.engine.window = overlay
+        session.engine.tick(12, 100, 0)
+        session.engine.tick(16, 100, 1)
+        session.engine.close()
+        self.player.seekTime.assert_not_called()
+        self.player.showSubtitles.assert_not_called()
+        self.xbmc.executeJSONRPC.assert_not_called()
+        self.player.stop.assert_not_called()
+        overlay.close.assert_called_once()
+
+    def audit_command_session(self):
+        from resources.lib.modules.family_filter_audit import audit_rows
+        data = f.parse_edl('10 15 0\n30 35 1')
+        session = self.kodi.AuditSession(self.player, f.compile_timeline(data),
+            'https://example.com/movie.mkv', audit_rows(data), 'all')
+        self.properties[self.kodi.OWNER] = session.token
+        session.path = self.player.getPlayingFile()
+        self.player.getTime.return_value = 0
+        return session
+
+    def test_audit_next_is_explicit_and_rapid_clicks_advance(self):
+        session = self.audit_command_session()
+        session.command('next')
+        session.command('next')
+        self.assertEqual([call.args[0] for call in self.player.seekTime.call_args_list], [6.5, 26.5])
+        session.command('next')
+        self.assertEqual(self.player.seekTime.call_count, 2)
+        self.control.notification.assert_called_once()
+        self.xbmc.executeJSONRPC.assert_not_called()
+        session.command('pause')
+        self.player.pause.assert_called_once()
+        session.command('view')
+        self.assertEqual(session.engine.model.mode, 'current')
+        session.command('stop')
+        self.player.stop.assert_called_once()
+
+    def test_stale_audit_commands_never_touch_new_session(self):
+        session = self.audit_command_session()
+        self.properties[self.kodi.OWNER] = 'new-session'
+        session.command('next')
+        session.command('stop')
+        self.player.seekTime.assert_not_called()
+        self.player.stop.assert_not_called()
+        overlay = Mock()
+        session.engine.window = overlay
+        session.close()
+        overlay.close.assert_called_once()
+        self.assertEqual(self.properties[self.kodi.OWNER], 'new-session')
+
+    def test_lost_overlay_or_changed_stream_fails_closed(self):
+        session = self.audit_command_session()
+        session.engine.window = Mock(ready=True, window_id=13001)
+        self.xbmc.getCondVisibility.return_value = False
+        with self.assertRaisesRegex(f.FilterError, 'overlay closed'):
+            session.engine.tick(12, 100, 0)
+        self.player.getPlayingFile.return_value = 'https://example.com/other.mkv'
+        session.command('next')
+        self.player.seekTime.assert_not_called()
+        self.player.stop.assert_called_once()
+
+    def test_audit_worker_stops_when_overlay_is_lost(self):
+        session = self.audit_command_session()
+        overlay = Mock(ready=True, window_id=13001)
+        session.engine.window = overlay
+        self.xbmc.getCondVisibility.return_value = False
+        self.player.isPlaying.return_value = True
+        self.player.getTime.return_value = 12
+        self.player.getTotalTime.return_value = 100
+        session._run()
+        self.player.stop.assert_called_once()
+        overlay.close.assert_called_once()
+        self.assertNotIn(self.kodi.OWNER, self.properties)
+        self.assertIn('overlay closed', self.control.dialog.ok.call_args.args[1])
+        self.xbmc.executeJSONRPC.assert_not_called()
+
+    def test_audit_worker_runs_unfiltered_and_cleans_up_after_eof(self):
+        session = self.audit_command_session()
+        overlay = Mock(ready=True, window_id=13001)
+        session.engine.window = overlay
+        self.xbmc.getCondVisibility.return_value = True
+        self.player.isPlaying.side_effect = [True, True, False]
+        self.player.getTime.side_effect = [12, 32]
+        self.player.getTotalTime.return_value = 100
+        session._run()
+        self.player.seekTime.assert_not_called()
+        self.player.stop.assert_not_called()
+        self.player.showSubtitles.assert_not_called()
+        self.xbmc.executeJSONRPC.assert_not_called()
+        overlay.close.assert_called_once()
+        self.assertNotIn(self.kodi.OWNER, self.properties)
+
+    def test_episode_audit_keeps_episode_identity_checks(self):
+        self.values.update({'family.audit_next': '2', 'family.preferred': '3'})
+        self.player.media_type = 'episode'
+        self.player.season, self.player.episode = '2', '3'
+        self.control.dialog.yesno.return_value = True
+        self.import_file('show.S02E03.edl', '10 15 0')
+        session = self.kodi.prepare(self.player, 'https://example.com/show.S02E03.mkv')
+        self.assertIsInstance(session, self.kodi.AuditSession)
+        self.import_file('show.S02E04.edl', '10 15 0')
+        with self.assertRaisesRegex(f.FilterError, 'different episode'):
+            self.kodi.prepare(self.player, 'https://example.com/show.S02E03.mkv')
+
+    def test_audit_combines_subtitle_and_disabled_scene_predictions(self):
+        self.values.update({'family.audit_next': '2', 'family.preferred': '3',
+                            'family.other': '0', 'family.subtitles': 'true', 'family.mute': 'false'})
+        self.import_file('movie.edl', '10 15 0')
+        subtitles = f.subtitle_mutes('1\n00:00:20,000 --> 00:00:22,000\ndamn', 'damn')
+        with patch.object(self.kodi, 'load_subtitles', return_value=subtitles):
+            session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(session.timeline, {'skip': [], 'mute': [(20, 22)]})
+        self.assertEqual([row['action'] for row in session.engine.model.rows], [None, 'mute'])
+
+    def alignment_session(self):
+        session = self.audit_command_session()
+        session.alignment = dict(reference={'time': 10, 'image': 'test'}, scene_offset=0, subtitle_offset=2,
+                                 data=f.parse_edl('10 15 0'), padding=0, cache_path='/unused', key='exact-stream')
+        self.player.getTotalTime.return_value = 100
+        return session
+
+    def test_alignment_failure_stops_without_saving(self):
+        from resources.lib.modules import family_filter_alignment as alignment
+        session = self.alignment_session()
+        with patch.object(alignment, 'scan', side_effect=f.FilterError('No video pixels')), patch.object(self.kodi, 'save_timing') as save:
+            session._align()
+        self.player.stop.assert_called_once()
+        save.assert_not_called()
+        self.assertIn('No timing was saved', self.control.dialog.ok.call_args.args[1])
+
+    def test_alignment_cancel_or_new_owner_does_not_stop_new_video(self):
+        from resources.lib.modules import family_filter_alignment as alignment
+        session = self.alignment_session()
+        self.properties[self.kodi.OWNER] = 'new-owner'
+        with patch.object(alignment, 'scan', side_effect=f.FilterError('cancelled')), patch.object(self.kodi, 'save_timing') as save:
+            session._align()
+        self.player.stop.assert_not_called()
+        save.assert_not_called()
+        self.control.dialog.ok.assert_not_called()
+
+    def test_alignment_success_requires_preview_and_save_confirmation(self):
+        from resources.lib.modules import family_filter_alignment as alignment
+        session = self.alignment_session()
+        preview = Mock()
+        self.control.dialog.yesno.return_value = True
+        with patch.object(alignment, 'scan', return_value={'offset': 3, 'actual': 13, 'preview': 'data:image/png;base64,test'}), \
+                patch.dict(sys.modules, {'resources.lib.modules.family_filter_reference': Mock(show_reference=preview)}), \
+                patch.object(self.kodi, 'save_timing', return_value=True) as save:
+            session._align()
+        self.player.stop.assert_called_once()
+        preview.assert_called_once()
+        save.assert_called_once_with('/unused', 'exact-stream', 3, 2)
+        self.control.setSetting.assert_called_with('family.remember_timing', 'true')
+
+    def test_rejected_alignment_does_not_save(self):
+        from resources.lib.modules import family_filter_alignment as alignment
+        session = self.alignment_session()
+        self.control.dialog.yesno.return_value = False
+        with patch.object(alignment, 'scan', return_value={'offset': 3, 'actual': 13, 'preview': 'data:image/png;base64,test'}), \
+                patch.dict(sys.modules, {'resources.lib.modules.family_filter_reference': Mock()}), \
+                patch.object(self.kodi, 'save_timing') as save:
+            session._align()
+        save.assert_not_called()
+        self.control.setSetting.assert_not_called()
+
+    def test_alignment_proposal_outside_video_is_rejected_before_save(self):
+        from resources.lib.modules import family_filter_alignment as alignment
+        session = self.alignment_session()
+        with patch.object(alignment, 'scan', return_value={'offset': 99, 'actual': 109, 'preview': 'unused'}), \
+                patch.object(self.kodi, 'save_timing') as save:
+            session._align()
+        save.assert_not_called()
+        self.assertIn('beyond the video', self.control.dialog.ok.call_args.args[1])
+
+    def test_preferred_online_provider_uses_existing_review_and_identity(self):
+        from resources.lib.modules import family_filter_videoskip as videoskip
+        self.values['family.preferred'] = '5'
+        with patch.object(videoskip, 'browse', return_value=self.data) as browse:
+            session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        browse.assert_called_once_with(self.player)
+        self.assertIsInstance(session, self.kodi.Session)
+        self.control.dialog.yesnocustom.assert_called_once()
+
+    def test_preferred_videoskip_bypasses_chooser_not_review(self):
+        self.values['family.preferred'] = '2'
+        self.import_file('movie.skp', '10 --> 15\nviolence 1')
+        session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.control.dialog.select.assert_not_called()
+        self.assertEqual(self.control.dialog.browseSingle.call_args.args[3], '.skp')
+        self.control.dialog.yesnocustom.assert_called_once()
+        self.assertEqual(session.timeline['skip'], [(10, 15)])
+
+    def test_videoskip_nudity_alone_covers_combined_category(self):
+        self.values.update({'family.preferred': '2', 'family.sex': '0', 'family.nudity': '1'})
+        self.import_file('movie.skp', '10 --> 15\nnudity 1')
+        session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(session.timeline['skip'], [(10, 15)])
+        self.assertIn('combines sex/nudity', self.control.dialog.textviewer.call_args.args[1])
+
+    def test_preferred_cleanstream_does_not_silently_fallback(self):
+        self.values['family.preferred'] = '1'
+        self.player.media_type = 'episode'
+        self.player.season, self.player.episode = '2', '3'
+        with patch.object(provider, 'fetch_cleanstream') as fetch, self.assertRaisesRegex(f.FilterError, 'preferred provider'):
+            self.kodi.prepare(self.player, 'https://example.com/show.S02E03.mkv')
+        fetch.assert_not_called()
+        self.control.dialog.browseSingle.assert_not_called()
+
+    def test_preferred_cleanstream_fetches_and_still_reviews(self):
+        self.values['family.preferred'] = '1'
+        with patch.object(provider, 'fetch_cleanstream', return_value=self.data) as fetch:
+            self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        fetch.assert_called_once()
+        self.control.dialog.select.assert_not_called()
+        self.control.dialog.yesnocustom.assert_called_once()
+
+    def test_episode_import_requires_explicit_identity_confirmation(self):
+        self.player.media_type = 'episode'
+        self.player.name = 'Show S02E03'
+        self.player.season, self.player.episode = '2', '3'
+        self.control.dialog.select.return_value = 0
+        self.import_file('Show.S02E03.edl', '10 15 0')
+        self.control.dialog.yesno.return_value = False
+        with self.assertRaisesRegex(f.FilterError, 'identity was not confirmed'):
+            self.kodi.prepare(self.player, 'https://example.com/Show.S02E03.mkv')
+        self.control.dialog.yesnocustom.assert_not_called()
+        self.control.dialog.yesno.return_value = True
+        with patch.object(provider, 'fetch_cleanstream') as fetch:
+            session = self.kodi.prepare(self.player, 'https://example.com/Show.S02E03.mkv')
+        fetch.assert_not_called()
+        self.assertEqual(session.timeline['skip'], [(10, 15)])
+        self.assertNotIn('CleanStream', ' '.join(self.control.dialog.select.call_args.args[1]))
+
+    def test_episode_source_filename_mismatch_stops_before_approval(self):
+        self.player.media_type = 'episode'
+        self.player.season, self.player.episode = '2', '3'
+        self.control.dialog.select.return_value = 0
+        self.import_file('Show.S02E03.edl', '10 15 0')
+        with self.assertRaisesRegex(f.FilterError, 'different episode'):
+            self.kodi.prepare(self.player, 'https://example.com/Show.S02E04.mkv')
+        self.control.dialog.yesno.assert_not_called()
+
+    def test_additional_episode_subtitle_mismatch_is_rejected(self):
+        self.player.media_type = 'episode'
+        self.player.season, self.player.episode = '2', '3'
+        self.control.dialog.select.return_value = 0
+        self.control.dialog.yesno.return_value = True
+        self.values['family.subtitles'] = 'true'
+        self.import_file('Show.S02E03.edl', '10 15 0')
+        wrong = f.subtitle_mutes('20 --> 22\ndamn', 'damn')
+        wrong['metadata']['filename'] = 'Show.S02E04.srt'
+        with patch.object(self.kodi, 'load_subtitles', return_value=wrong), self.assertRaisesRegex(f.FilterError, 'different episode'):
+            self.kodi.prepare(self.player, 'https://example.com/Show.S02E03.mkv')
+
+    def test_webvtt_subtitle_only_playback(self):
+        self.values['family.preferred'] = '4'
+        self.import_file('movie.vtt', 'WEBVTT\n\ncue\n00:05 --> 00:07 line:90%\ndamn')
+        session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(session.timeline, {'skip': [], 'mute': [(5, 7)]})
+
+    def test_reference_alignment_recompiles_before_approval(self):
+        self.control.dialog.select.side_effect = [0, 1]
+        self.control.dialog.yesnocustom.side_effect = [2, 1]
+        self.import_file('movie.skp', '0:00:05\nReference description\n\n10 --> 15\nviolence 1')
+        with patch.object(self.kodi, 'align_reference', return_value=2.5) as align:
+            session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        align.assert_called_once()
+        self.assertEqual(session.timeline['skip'], [(12.5, 17.5)])
+        self.assertIn('Manually aligned reference', self.control.dialog.textviewer.call_args.args[1])
+        self.assertEqual(self.control.dialog.yesnocustom.call_count, 2)
+
+    def test_remembered_timing_is_optional_and_revision_bound(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.control.dataPath = folder
+            self.values['family.remember_timing'] = 'true'
+            self.values['family.scene_offset'] = '1.25'
+            self.control.dialog.select.return_value = 0
+            self.import_file('movie.edl', '10 15 0')
+            self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+            self.values['family.scene_offset'] = '0'
+            session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+            self.assertEqual(session.timeline['skip'], [(11.25, 16.25)])
+            self.assertIn('Saved offsets', self.control.dialog.textviewer.call_args.args[1])
+            self.import_file('movie.edl', '10 16 0')
+            changed = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+            self.assertEqual(changed.timeline['skip'], [(10, 16)])
+
+    def test_cancelled_review_never_saves_timing(self):
+        self.values['family.remember_timing'] = 'true'
+        self.control.dialog.select.return_value = 0
+        self.control.dialog.yesnocustom.return_value = 0
+        self.import_file('movie.edl', '10 15 0')
+        with patch.object(self.kodi, 'save_timing') as save, self.assertRaises(f.FilterError):
+            self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        save.assert_not_called()
+
+    def test_forget_saved_timing_does_not_save_it_again(self):
+        self.values['family.remember_timing'] = 'true'
+        self.control.dialog.select.side_effect = [0, 1]
+        self.control.dialog.yesnocustom.side_effect = [2, 1]
+        self.import_file('movie.edl', '10 15 0')
+        with patch.object(self.kodi, 'read_timing', return_value=(3, 0)), \
+                patch.object(self.kodi, 'forget_timing', return_value=True) as forget, \
+                patch.object(self.kodi, 'save_timing') as save:
+            session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        forget.assert_called_once()
+        save.assert_not_called()
+        self.assertEqual(session.timeline['skip'], [(10, 15)])
+
     def test_unsupported_playback_does_not_start(self):
         with self.assertRaises(f.FilterError):
             self.kodi.prepare(self.player, '/local/movie.mkv')
@@ -291,7 +1043,7 @@ class KodiIntegration(unittest.TestCase):
             self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
         self.control.dialog.select.return_value = 0
         self.import_file('movie.edl', '10 15 0')
-        self.control.dialog.yesno.return_value = False
+        self.control.dialog.yesnocustom.return_value = 0
         with self.assertRaises(f.FilterError):
             self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
 
@@ -307,13 +1059,15 @@ class KodiIntegration(unittest.TestCase):
     def test_cleanstream_and_subtitles_have_independent_offsets(self):
         self.values['family.subtitles'] = 'true'
         self.control.dialog.select.return_value = 2
-        self.control.dialog.input.side_effect = ['2', '-1']
+        self.values['family.scene_offset'] = '2'
+        self.values['family.subtitle_offset'] = '-1'
         self.import_file('movie.srt', '1\n00:00:05,000 --> 00:00:07,000\nDamn!')
         with patch('resources.lib.modules.family_filter_provider.fetch_cleanstream', return_value=self.data) as fetch:
             session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
         fetch.assert_called_once()
         self.assertEqual(session.timeline, {'skip': [(12, 17)], 'mute': [(4, 6)]})
         self.assertEqual(session.safe_resume(14), 17)
+        self.control.dialog.input.assert_not_called()
 
     def test_imported_imdb_mismatch_is_blocked(self):
         self.control.dialog.select.return_value = 0
@@ -321,7 +1075,120 @@ class KodiIntegration(unittest.TestCase):
                                     '00:00:01 --> 00:00:02\nlanguage=high=audio')
         with self.assertRaises(f.FilterError):
             self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
-        self.control.dialog.yesno.assert_not_called()
+        self.control.dialog.yesnocustom.assert_not_called()
+
+    def test_existing_install_defaults_to_zero_without_offset_prompt(self):
+        self.control.dialog.select.return_value = 0
+        self.import_file('movie.edl', '10 15 0')
+        session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(session.timeline, {'skip': [(10, 15)], 'mute': []})
+        self.control.dialog.input.assert_not_called()
+        self.control.dialog.yesnocustom.assert_called_once()
+        self.assertIn('Scene offset: +0.00s', self.control.dialog.textviewer.call_args[0][1])
+
+    def test_saved_scene_offset_supports_signed_decimals(self):
+        self.control.dialog.select.return_value = 0
+        self.import_file('movie.edl', '10 15 0')
+        for offset in ('1.25', '-1.25'):
+            with self.subTest(offset=offset):
+                self.values['family.scene_offset'] = offset
+                session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+                self.assertEqual(session.timeline['skip'], [(10 + float(offset), 15 + float(offset))])
+        self.control.dialog.input.assert_not_called()
+
+    def test_subtitle_only_uses_subtitle_default_not_scene_default(self):
+        self.values['family.scene_offset'] = 'invalid but unused'
+        self.values['family.subtitle_offset'] = '-0.5'
+        self.control.dialog.select.return_value = 1
+        self.import_file('movie.srt', '1\n00:00:05,000 --> 00:00:07,000\nDamn!')
+        session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(session.timeline, {'skip': [], 'mute': [(4.5, 6.5)]})
+        self.control.dialog.input.assert_not_called()
+        self.assertIn('Subtitle offset: -0.50s', self.control.dialog.textviewer.call_args[0][1])
+
+    def test_scene_only_does_not_read_unused_subtitle_default(self):
+        self.values['family.subtitle_offset'] = 'invalid but unused'
+        self.control.dialog.select.return_value = 0
+        self.import_file('movie.edl', '10 15 0')
+        self.assertIsNotNone(self.kodi.prepare(self.player, 'https://example.com/movie.mkv'))
+
+    def test_scene_override_is_reviewed_again_and_not_saved(self):
+        self.values['family.scene_offset'] = '2'
+        self.control.dialog.select.return_value = 0
+        self.control.dialog.yesnocustom.side_effect = [2, 1]
+        self.control.dialog.input.return_value = '-0.5'
+        self.import_file('movie.edl', '10 15 0')
+        session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(session.timeline['skip'], [(9.5, 14.5)])
+        self.assertEqual(self.control.dialog.input.call_args[1]['defaultt'], '2')
+        reviews = self.control.dialog.textviewer.call_args_list
+        self.assertEqual(len(reviews), 2)
+        self.assertIn('SKIP 12.000 - 17.000', reviews[0][0][1])
+        self.assertIn('SKIP 9.500 - 14.500', reviews[1][0][1])
+        self.control.setSetting.assert_not_called()
+        self.assertEqual(self.values['family.scene_offset'], '2')
+        self.control.dialog.yesnocustom.side_effect = None
+        self.control.dialog.input.reset_mock()
+        next_session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(next_session.timeline['skip'], [(12, 17)])
+        self.control.dialog.input.assert_not_called()
+
+    def test_combined_override_adjusts_both_offsets_without_reloading(self):
+        self.values['family.subtitles'] = 'true'
+        self.control.dialog.select.return_value = 2
+        self.control.dialog.yesnocustom.side_effect = [2, 1]
+        self.control.dialog.input.side_effect = ['2', '-1']
+        handle = self.import_file('movie.srt', '1\n00:00:05,000 --> 00:00:07,000\nDamn!')
+        with patch('resources.lib.modules.family_filter_provider.fetch_cleanstream', return_value=self.data) as fetch:
+            session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        fetch.assert_called_once()
+        handle.read.assert_called_once()
+        self.assertEqual(session.timeline, {'skip': [(12, 17)], 'mute': [(4, 6)]})
+        self.assertEqual(self.control.dialog.input.call_count, 2)
+        review = self.control.dialog.textviewer.call_args[0][1]
+        self.assertIn('Scene offset: +2.00s', review)
+        self.assertIn('Subtitle offset: -1.00s', review)
+        self.control.setSetting.assert_not_called()
+
+    def test_subtitle_only_override_prompts_only_for_subtitles(self):
+        self.values['family.subtitle_offset'] = '1.5'
+        self.control.dialog.select.return_value = 1
+        self.control.dialog.yesnocustom.side_effect = [2, 1]
+        self.control.dialog.input.return_value = '-1'
+        self.import_file('movie.srt', '1\n00:00:05,000 --> 00:00:07,000\nDamn!')
+        session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(session.timeline['mute'], [(4, 6)])
+        self.control.dialog.input.assert_called_once()
+        self.assertIn('Subtitle offset', self.control.dialog.input.call_args[0][0])
+        self.assertEqual(self.control.dialog.input.call_args[1]['defaultt'], '1.5')
+
+    def test_invalid_saved_offset_cancels_before_confirmation(self):
+        self.control.dialog.select.return_value = 0
+        self.import_file('movie.edl', '10 15 0')
+        for value in ('nan', 'inf', 'wrong', '3600.1', '-3600.1'):
+            self.values['family.scene_offset'] = value
+            with self.subTest(value=value), self.assertRaisesRegex(f.FilterError, 'Scene offset must be'):
+                self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.control.dialog.yesnocustom.assert_not_called()
+
+    def test_cancelled_or_invalid_override_does_not_start_playback(self):
+        self.control.dialog.select.return_value = 0
+        self.control.dialog.yesnocustom.return_value = 2
+        self.import_file('movie.edl', '10 15 0')
+        for value in ('', 'nan', '3601', '-3601'):
+            self.control.dialog.input.return_value = value
+            with self.subTest(value=value), self.assertRaises(f.FilterError):
+                self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.control.setSetting.assert_not_called()
+
+    def test_cancel_after_adjustment_still_blocks_playback(self):
+        self.control.dialog.select.return_value = 0
+        self.control.dialog.yesnocustom.side_effect = [2, -1]
+        self.control.dialog.input.return_value = '1'
+        self.import_file('movie.edl', '10 15 0')
+        with self.assertRaisesRegex(f.FilterError, 'review cancelled'):
+            self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(self.control.dialog.textviewer.call_count, 2)
 
     def session(self):
         session = self.kodi.Session(self.player, f.compile_timeline(self.data), 'https://example.com/movie.mkv')
@@ -337,6 +1204,69 @@ class KodiIntegration(unittest.TestCase):
         session._run()
         self.player.stop.assert_called_once()
         session.engine.close.assert_called_once()
+        self.assertNotIn(self.kodi.OWNER, self.properties)
+
+    def test_worker_survives_zero_startup_duration(self):
+        session = self.session()
+        backend = FakeBackend()
+        session.engine = f.PlaybackFilter({'skip': [(0, 10)], 'mute': []}, backend)
+        self.player.isPlaying.side_effect = [True, True, False]
+        self.player.getTime.side_effect = [0, 10]
+        self.player.getTotalTime.side_effect = [0, 100]
+        with patch.object(self.kodi.time, 'monotonic', side_effect=[100, 100.1]):
+            session._run()
+        self.player.stop.assert_not_called()
+        self.control.dialog.ok.assert_not_called()
+        self.assertEqual(backend.seeks, [10])
+        self.assertFalse(backend.audio)
+        self.assertTrue(backend.captions)
+        self.assertNotIn(self.kodi.OWNER, self.properties)
+
+    def test_worker_survives_reported_negative_startup_position(self):
+        session = self.session()
+        backend = FakeBackend()
+        session.engine = f.PlaybackFilter({'skip': [(0, 10)], 'mute': []}, backend)
+        self.player.isPlaying.side_effect = [True, True, False]
+        self.player.getTime.side_effect = [-0.132, 10]
+        self.player.getTotalTime.side_effect = [0, 100]
+        with patch.object(self.kodi.time, 'monotonic', side_effect=[100, 100.1]):
+            session._run()
+        self.player.stop.assert_not_called()
+        self.control.dialog.ok.assert_not_called()
+        self.assertEqual(backend.seeks, [10])
+        self.assertFalse(backend.audio)
+        self.assertTrue(backend.captions)
+        self.assertNotIn(self.kodi.OWNER, self.properties)
+
+    def test_worker_stops_if_duration_never_arrives(self):
+        session = self.session()
+        backend = FakeBackend()
+        session.engine = f.PlaybackFilter({'skip': [], 'mute': [(0, 20)]}, backend)
+        self.player.isPlaying.return_value = True
+        self.player.getTime.return_value = 0
+        self.player.getTotalTime.return_value = 0
+        with patch.object(self.kodi.time, 'monotonic', side_effect=[100, 105]):
+            session._run()
+        self.player.stop.assert_called_once()
+        self.assertIn('unavailable after 5 seconds', self.control.dialog.ok.call_args[0][1])
+        self.assertFalse(backend.audio)
+        self.assertTrue(backend.captions)
+        self.assertNotIn(self.kodi.OWNER, self.properties)
+
+    def test_worker_stops_endpoint_bounce_and_restores_controls(self):
+        session = self.session()
+        backend = FakeBackend()
+        session.engine = f.PlaybackFilter({'skip': [(251.72, 256.87)], 'mute': []}, backend)
+        self.player.isPlaying.return_value = True
+        self.player.getTime.side_effect = [252, 257, 256, 257, 256, 257, 256]
+        self.player.getTotalTime.return_value = 6000
+        with patch.object(self.kodi.time, 'monotonic', side_effect=[100 + i * .25 for i in range(7)]):
+            session._run()
+        self.player.stop.assert_called_once()
+        self.assertIn('Repeated seeks', self.control.dialog.ok.call_args[0][1])
+        self.assertEqual(backend.seeks, [256.87, 257.37, 257.87])
+        self.assertFalse(backend.audio)
+        self.assertTrue(backend.captions)
         self.assertNotIn(self.kodi.OWNER, self.properties)
 
     def test_changed_stream_stops_instead_of_disabling_filters(self):
@@ -363,11 +1293,99 @@ class KodiIntegration(unittest.TestCase):
         self.assertIsNone(session.thread)
 
 
+class ReferenceTools(unittest.TestCase):
+    def setUp(self):
+        self.control, self.xbmc, self.vfs = Mock(), Mock(), Mock()
+        with patch.dict(sys.modules, {'xbmc': self.xbmc, 'xbmcvfs': self.vfs,
+                                      'resources.lib.modules.control': self.control}):
+            spec = importlib.util.spec_from_file_location('reference_under_test',
+                ROOT / 'omega/plugin.video.umbrella/resources/lib/modules/family_filter_reference.py')
+            self.module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.module)
+
+    def test_probe_requires_video_and_never_starts_it(self):
+        self.xbmc.Player.return_value.isPlayingVideo.return_value = False
+        self.module.capture_probe()
+        self.xbmc.RenderCapture.assert_not_called()
+        self.xbmc.Player.return_value.play.assert_not_called()
+
+    def test_capture_black_missing_and_nonblank(self):
+        cases = [(b'', 'No usable'), (bytes([0, 0, 0, 255]) * (160 * 90), 'black'),
+                 (bytes([10, 50, 100, 255]) * (160 * 90), 'nonblank')]
+        for pixels, expected in cases:
+            with self.subTest(expected=expected):
+                self.xbmc.RenderCapture.return_value.getImage.return_value = pixels
+                self.module.capture_probe()
+                message = self.control.dialog.ok.call_args.args[1]
+                self.assertIn(expected, message)
+                self.assertIn('Experimental reference matching', message)
+                self.assertIn('does not verify matching accuracy', message)
+        self.vfs.File.assert_not_called()
+        self.xbmc.Player.return_value.seekTime.assert_not_called()
+        self.xbmc.executeJSONRPC.assert_not_called()
+
+    def test_capture_exception_is_reported_without_affecting_playback(self):
+        self.xbmc.RenderCapture.side_effect = RuntimeError('unsupported')
+        self.module.capture_probe()
+        self.assertIn('failed', self.control.dialog.ok.call_args.args[1])
+        self.xbmc.Player.return_value.stop.assert_not_called()
+
+    def test_text_reference_does_not_start_video(self):
+        self.module.show_reference({'time': 10, 'description': 'landmark'})
+        self.control.dialog.textviewer.assert_called_once()
+        self.xbmc.Player.assert_not_called()
+        self.vfs.File.assert_not_called()
+
+    def test_invalid_reference_image_never_written(self):
+        with self.assertRaises(f.FilterError):
+            self.module.show_reference({'time': 10, 'image': 'https://untrusted/image.png'})
+        self.vfs.File.assert_not_called()
+
+    def test_reference_preview_cleans_up_and_cancel_is_honored(self):
+        raw = (ROOT / 'omega/plugin.video.umbrella/resources/skins/Default/media/common/umbwhite.png').read_bytes()
+        ref = {'time': 10, 'description': 'landmark', 'image': 'data:image/png;base64,' + base64.b64encode(raw).decode()}
+        for cancelled in (False, True):
+            class FakeWindow:
+                def __init__(self, *args): pass
+                def setProperty(self, *args): pass
+                def setFocusId(self, *args): pass
+                def close(self): pass
+                def doModal(self):
+                    self.onInit()
+                    if cancelled:
+                        self.onAction(Mock(getId=Mock(return_value=92)))
+                    else:
+                        self.onClick(100)
+            self.vfs.reset_mock()
+            with patch.dict(sys.modules, {'xbmcgui': Mock(WindowXMLDialog=FakeWindow)}):
+                if cancelled:
+                    with self.assertRaisesRegex(f.FilterError, 'cancelled'):
+                        self.module.show_reference(ref)
+                else:
+                    self.module.show_reference(ref)
+            self.vfs.File.return_value.close.assert_called_once()
+            self.vfs.delete.assert_called_once()
+            self.assertTrue(self.vfs.delete.call_args.args[0].startswith('special://temp/umbrella-family-reference-'))
+
+    def test_failed_image_write_is_cleaned_up(self):
+        self.vfs.File.return_value.write.return_value = False
+        with patch.object(self.module, 'reference_image', return_value=(b'valid decoded image', 'png')):
+            with self.assertRaisesRegex(f.FilterError, 'Could not display'):
+                self.module.show_reference({'time': 10, 'image': 'unused'})
+        self.vfs.delete.assert_called_once()
+
+
 class Packaging(unittest.TestCase):
     def test_all_four_packages_share_code_and_settings(self):
         paths = ['resources/lib/modules/' + name + '.py' for name in
-                 ('family_filters', 'family_filter_provider', 'family_filter_kodi', 'player', 'router', 'settings_backup')]
+                 ('family_filters', 'family_filter_provider', 'family_filter_kodi', 'family_filter_status',
+                  'family_filter_timing', 'family_filter_reference', 'family_filter_audit', 'family_filter_audit_ui', 'family_filter_playback_ui',
+                  'family_filter_videoskip', 'family_filter_alignment', 'family_filter_subtitles', 'family_filter_discovery',
+                  'player', 'router', 'settings_backup')]
+        paths += ['resources/lib/windows/' + name + '.py' for name in ('source_results', 'uncached_results')]
+        paths += ['resources/skins/Default/1080i/' + name + '.xml' for name in ('source_results', 'uncached_results')]
         paths += ['resources/settings.xml', 'resources/language/resource.language.en_gb/strings.po']
+        paths += ['resources/skins/Default/1080i/family_reference.xml', 'resources/skins/Default/1080i/family_audit.xml', 'resources/skins/Default/1080i/family_playback.xml', 'service.py']
         for relative in paths:
             expected = (ROOT / 'omega/plugin.video.umbrella' / relative).read_bytes()
             for version in ('matrix', 'nexus', 'piers'):
@@ -380,15 +1398,74 @@ class Packaging(unittest.TestCase):
         family = [s for s in settings if s.attrib['id'].startswith('family.')]
         self.assertEqual(len(family), len({s.attrib['id'] for s in family}))
         self.assertEqual(next(s for s in family if s.attrib['id'] == 'family.enabled').findtext('default'), 'false')
+        for name in ('family.scene_offset', 'family.subtitle_offset'):
+            self.assertEqual(next(s for s in family if s.attrib['id'] == name).findtext('default'), '0')
         backup = (ROOT / 'omega/plugin.video.umbrella/resources/lib/modules/settings_backup.py').read_text()
         labels = (ROOT / 'omega/plugin.video.umbrella/resources/language/resource.language.en_gb/strings.po').read_text()
         for setting in family:
-            self.assertIn(setting.attrib['id'], backup)
+            if setting.attrib['id'] == 'family.audit_next':
+                self.assertNotIn('family.audit_next', backup)  # Do not restore an armed audit.
+                self.assertEqual(setting.findtext('default'), '0')
+            else:
+                self.assertIn(setting.attrib['id'], backup)
             self.assertIn('msgctxt "#%s"' % setting.attrib['label'], labels)
 
     def test_changed_modules_parse_on_python38(self):
         for path in (ROOT / 'omega/plugin.video.umbrella/resources/lib/modules').glob('family*.py'):
             ast.parse(path.read_text(), feature_version=(3, 8))
+
+    def test_status_label_wired_into_both_source_windows(self):
+        for name in ('source_results', 'uncached_results'):
+            skin = ET.parse(ROOT / ('omega/plugin.video.umbrella/resources/skins/Default/1080i/%s.xml' % name))
+            labels = [node.text for node in skin.findall('.//label')]
+            self.assertIn('$INFO[Window().Property(umbrella.cleanstream.status)]', labels)
+            source = (ROOT / ('omega/plugin.video.umbrella/resources/lib/windows/%s.py' % name)).read_text()
+            ast.parse(source, feature_version=(3, 8))
+            self.assertIn('self.family_status.start()', source)
+            self.assertIn('self.family_status.close()', source)
+
+    def test_family_name_version_and_same_update_identity(self):
+        for version in ('matrix', 'nexus', 'omega', 'piers'):
+            root = ET.parse(ROOT / version / 'plugin.video.umbrella/addon.xml').getroot()
+            self.assertEqual(root.get('name'), 'Umbrella Family')
+            self.assertEqual(root.get('id'), 'plugin.video.umbrella')
+            self.assertEqual(root.get('version'), '6.8.01+family.9')
+            self.assertIsNotNone(root.find('./requires/import[@addon="script.module.pil"]'))
+
+    def test_family_service_version_handling(self):
+        source = (ROOT / 'omega/plugin.video.umbrella/service.py').read_text()
+        tree = ast.parse(source, feature_version=(3, 8))
+        update = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'AddonCheckUpdate')
+        control = Mock(getUmbrellaVersion=Mock(return_value='6.8.01+family.7'))
+        namespace = {'control': control, 'LOGINFO': 1, 'log_utils': Mock()}
+        requests = Mock()
+        with patch.dict(sys.modules, {'requests': requests}):
+            exec(compile(ast.Module(body=[update], type_ignores=[]), '<service update>', 'exec'), namespace)
+            namespace['AddonCheckUpdate']().run()
+        requests.get.assert_not_called()
+        namespace['log_utils'].error.assert_not_called()
+        control.log.assert_called()
+        condition = next(node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                         and any(isinstance(target, ast.Name) and target.id == 'do_cacheClear' for target in node.targets))
+        for old, current, expected in [('6.8.01+family.6', '6.8.01+family.7', False),
+                                       ('6.7.60', '6.8.01+family.7', True)]:
+            self.assertEqual(eval(compile(ast.Expression(condition), '<cache version>', 'eval'),
+                                  {'oldVersion': old, 'curVersion': current, 'clearDB_version': '6.7.68'}), expected)
+        self.assertIn("if '+family.' in addonVersion:", source)
+
+    def test_reference_image_accepts_progressive_jpeg(self):
+        raw = (ROOT / 'omega/plugin.video.umbrella/fanart.jpg').read_bytes()
+        result, extension = timing.reference_image('data:image/jpeg;base64,' + base64.b64encode(raw).decode('ascii'))
+        self.assertEqual(result, raw)
+        self.assertEqual(extension, 'jpg')
+
+    def test_reference_dialog_and_playnext_guard(self):
+        root = ET.parse(ROOT / 'omega/plugin.video.umbrella/resources/skins/Default/1080i/family_reference.xml')
+        self.assertIsNotNone(root.find('.//control[@id="100"]'))
+        source = (ROOT / 'omega/plugin.video.umbrella/resources/lib/modules/player.py').read_text()
+        guard = source.split('if self.family_filter:', 1)[1].split('else:', 1)[0]
+        self.assertIn('self.enable_playnext = False', guard)
+        self.assertIn('control.playlist.clear()', guard)
 
 
 if __name__ == '__main__':
