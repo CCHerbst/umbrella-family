@@ -1411,6 +1411,94 @@
 			</group>
 		</category>
 		<category id="playback" label="32330" help="40186">
+			<group id="90" label="40900">
+				<setting id="family.enabled" type="boolean" label="40901" help="40902">
+					<level>0</level>
+					<default>false</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="family.cleanstream" type="boolean" label="40903" help="40904">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="family.server" type="string" label="40905" help="">
+					<level>0</level>
+					<default>https://cleanstream.elfhosted.com</default>
+					<constraints><allowempty>true</allowempty></constraints>
+					<control type="edit" format="string"><heading>40905</heading></control>
+				</setting>
+				<setting id="family.folder" type="path" label="40906" help="">
+					<level>0</level>
+					<default></default>
+					<constraints><writable>false</writable></constraints>
+					<control type="button" format="path"><heading>40906</heading></control>
+				</setting>
+				<setting id="family.padding" type="integer" label="40907" help="40908">
+					<level>0</level>
+					<default>1</default>
+					<constraints><minimum>0</minimum><step>1</step><maximum>10</maximum></constraints>
+					<control type="edit" format="integer"><heading>40907</heading></control>
+				</setting>
+				<setting id="family.mute" type="boolean" label="40909" help="40910">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="family.subtitles" type="boolean" label="40911" help="40912">
+					<level>0</level>
+					<default>false</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="family.words" type="string" label="40913" help="40914">
+					<level>0</level>
+					<default>fuck,shit,bitch,asshole,bastard,damn,hell</default>
+					<constraints><allowempty>true</allowempty></constraints>
+					<control type="edit" format="string"><heading>40913</heading></control>
+				</setting>
+				<setting id="family.nudity" type="integer" label="40930" help="">
+					<level>0</level>
+					<default>1</default>
+					<constraints><options><option label="40920">0</option><option label="40921">1</option><option label="40922">2</option><option label="40923">3</option></options></constraints>
+					<control type="spinner" format="string"/>
+				</setting>
+				<setting id="family.sex" type="integer" label="40931" help="">
+					<level>0</level>
+					<default>1</default>
+					<constraints><options><option label="40920">0</option><option label="40921">1</option><option label="40922">2</option><option label="40923">3</option></options></constraints>
+					<control type="spinner" format="string"/>
+				</setting>
+				<setting id="family.violence" type="integer" label="40932" help="">
+					<level>0</level>
+					<default>1</default>
+					<constraints><options><option label="40920">0</option><option label="40921">1</option><option label="40922">2</option><option label="40923">3</option></options></constraints>
+					<control type="spinner" format="string"/>
+				</setting>
+				<setting id="family.language" type="integer" label="40933" help="">
+					<level>0</level>
+					<default>1</default>
+					<constraints><options><option label="40920">0</option><option label="40921">1</option><option label="40922">2</option><option label="40923">3</option></options></constraints>
+					<control type="spinner" format="string"/>
+				</setting>
+				<setting id="family.drugs" type="integer" label="40934" help="">
+					<level>0</level>
+					<default>1</default>
+					<constraints><options><option label="40920">0</option><option label="40921">1</option><option label="40922">2</option><option label="40923">3</option></options></constraints>
+					<control type="spinner" format="string"/>
+				</setting>
+				<setting id="family.fear" type="integer" label="40935" help="">
+					<level>0</level>
+					<default>1</default>
+					<constraints><options><option label="40920">0</option><option label="40921">1</option><option label="40922">2</option><option label="40923">3</option></options></constraints>
+					<control type="spinner" format="string"/>
+				</setting>
+				<setting id="family.other" type="integer" label="40936" help="">
+					<level>0</level>
+					<default>1</default>
+					<constraints><options><option label="40920">0</option><option label="40921">1</option><option label="40922">2</option><option label="40923">3</option></options></constraints>
+					<control type="spinner" format="string"/>
+				</setting>
+			</group>
 			<group id="2" label="32343">
 				<setting id="bookmarks" type="boolean" label="32344" help="">
 					<level>0</level>

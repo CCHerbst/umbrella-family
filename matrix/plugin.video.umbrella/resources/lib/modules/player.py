@@ -188,6 +188,7 @@ def _floppy_completion_reached(current_time, media_length, credits=None, next_ep
 class Player(xbmc.Player):
 	def __init__(self):
 		xbmc.Player.__init__(self)
+		self.family_filter = None
 		self.play_next_triggered = False
 		self.preScrape_triggered = False
 		self.playbackStopped_triggered = False
@@ -240,6 +241,11 @@ class Player(xbmc.Player):
 		self.skip_intro_lookup_started = False
 		self.custom_rewatch = False
 		playerWindow.setProperty('umbrella.playnextPlayPressed', str(0))
+
+	def play(self, *args, **kwargs):
+		from resources.lib.modules.family_filter_kodi import block_direct
+		if block_direct(): return
+		return xbmc.Player.play(self, *args, **kwargs)
 
 	def play_source(self, title, year, season, episode, imdb, tmdb, tvdb, url, meta, debridPackCall=False):
 		self._playback_folder = control.infoLabel('Container.FolderPath')
@@ -327,8 +333,17 @@ class Player(xbmc.Player):
 			#item.setInfo(type='video', infoLabels=control.metadataClean(meta))
 			control.set_info(item, meta, setUniqueIDs=setUniqueIDs, fileNameandPath=url) #changed for kodi20 setinfo method
 
+			from resources.lib.modules.family_filter_kodi import prepare
+			self.family_filter = prepare(self, url)
 			item.setProperty('IsPlayable', 'true')
-			playlistAdded = self.checkPlaylist(item)
+			if self.family_filter:
+				# Keep filtered movie sessions isolated from stale/direct playlist entries.
+				control.playlist.clear()
+				self.enable_playnext = False
+				self.skip_intro_enabled = self.skip_recap_enabled = False
+				playlistAdded = False
+			else:
+				playlistAdded = self.checkPlaylist(item)
 			if debridPackCall: 
 				control.player.play(url, item) # seems this is only way browseDebrid pack files will play and have meta marked as watched
 				if self.debuglog:
@@ -348,9 +363,15 @@ class Player(xbmc.Player):
 			refresh_thread = getattr(self, '_container_refresh_thread', None)
 			if refresh_thread and refresh_thread.is_alive(): refresh_thread.join(36)
 			homeWindow.clearProperty('script.trakt.ids')
-		except:
+		except Exception as exc:
+			from resources.lib.modules.family_filters import FilterError
+			if isinstance(exc, FilterError):
+				control.hide()
+				control.dialog.ok('Family Filters (beta)', str(exc))
 			log_utils.error()
 			return control.cancelPlayback()
+		finally:
+			if self.family_filter: self.family_filter.close()
 
 	def addEpisodetoPlaylist(self):
 		try:
@@ -965,6 +986,13 @@ class Player(xbmc.Player):
 		# Each resolved playlist item has its own Player. Kodi can deliver the
 		# next item's callbacks to the previous instance while it is finishing.
 		if self.av_started_ran or self.media_type is None: return
+		if self.family_filter:
+			try:
+				self.family_filter.start()
+			except Exception:
+				self.stop()
+				control.dialog.ok('Family Filters (beta)', 'Unable to attach filters to this stream. Playback stopped.')
+				return
 		try: self._playback_path = self.getPlayingFile()
 		except: pass
 		playerWindow.clearProperty('umbrella.playnext.transition')
@@ -1167,6 +1195,7 @@ class Player(xbmc.Player):
 					if getSetting('scrobble.source') == '1': progress = self.trakt_resume_percent
 					elif getSetting('scrobble.source') == '3': progress = self.mdblist_resume_percent
 					target = float(self.offset) if progress is None else float(progress) * self.getTotalTime() / 100
+					if self.family_filter: target = self.family_filter.safe_resume(target)
 					if target <= 0: return False
 					self.seekTime(target)
 					self.offset = target

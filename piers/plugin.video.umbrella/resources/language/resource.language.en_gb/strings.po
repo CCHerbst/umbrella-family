@@ -6387,3 +6387,108 @@ msgstr ""
 msgctxt "#40871"
 msgid "Allows Umbrella to read Trakt indicators, lists, and resume information while preventing Umbrella from reporting playback or automatically marking items watched during playback. Use this when another add-on, such as the Trakt add-on, reports your playback."
 msgstr ""
+
+
+msgctxt "#40900"
+msgid "Family Filters (beta)"
+msgstr ""
+
+msgctxt "#40901"
+msgid "Enable family filters for movie streams"
+msgstr ""
+
+msgctxt "#40902"
+msgid "Review a filter before each movie. Missing filters, episodes, and unsupported playback routes are blocked. Filtering is experimental and can briefly expose content during startup or seeking. It is not a guaranteed child-safety control."
+msgstr ""
+
+msgctxt "#40903"
+msgid "Offer CleanStream lookup"
+msgstr ""
+
+msgctxt "#40904"
+msgid "Looks up your movie IMDb ID on the configured server. Responses are cached for 24 hours. Community filters may be incomplete or use different editions."
+msgstr ""
+
+msgctxt "#40905"
+msgid "CleanStream HTTPS server"
+msgstr ""
+
+msgctxt "#40906"
+msgid "Filter and subtitle import folder"
+msgstr ""
+
+msgctxt "#40907"
+msgid "Padding before and after each filter (seconds)"
+msgstr ""
+
+msgctxt "#40908"
+msgid "Extra padding helps with small timing errors. It cannot correct a different movie edition."
+msgstr ""
+
+msgctxt "#40909"
+msgid "Silence audio-only filters instead of skipping"
+msgstr ""
+
+msgctxt "#40910"
+msgid "Subtitles are hidden during silenced intervals. Otherwise audio-only filters skip the scene too. Test audio passthrough on your device."
+msgstr ""
+
+msgctxt "#40911"
+msgid "Also silence words from an SRT subtitle file"
+msgstr ""
+
+msgctxt "#40912"
+msgid "After choosing scene filters, choose a matching SRT file. Whole caption intervals containing blocked words are silenced. Embedded/live closed captions and audible bleeps are not supported."
+msgstr ""
+
+msgctxt "#40913"
+msgid "Words and phrases to silence (comma-separated)"
+msgstr ""
+
+msgctxt "#40914"
+msgid "Literal whole words and phrases, ignoring case. Add inflections and spellings explicitly. Subtitles must match the movie and spoken language. Caption omissions can miss words."
+msgstr ""
+
+msgctxt "#40920"
+msgid "Off"
+msgstr ""
+
+msgctxt "#40921"
+msgid "All severities"
+msgstr ""
+
+msgctxt "#40922"
+msgid "Medium and high"
+msgstr ""
+
+msgctxt "#40923"
+msgid "High only"
+msgstr ""
+
+msgctxt "#40930"
+msgid "Nudity"
+msgstr ""
+
+msgctxt "#40931"
+msgid "Sexual content"
+msgstr ""
+
+msgctxt "#40932"
+msgid "Violence"
+msgstr ""
+
+msgctxt "#40933"
+msgid "Language"
+msgstr ""
+
+msgctxt "#40934"
+msgid "Substances"
+msgstr ""
+
+msgctxt "#40935"
+msgid "Frightening content"
+msgstr ""
+
+msgctxt "#40936"
+msgid "Other / unclassified filters"
+msgstr ""
