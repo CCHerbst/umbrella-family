@@ -1,4 +1,4 @@
-# Umbrella JR
+# Umbrella Family
 
 An experimental fork of [Umbrella for Kodi](https://github.com/umbrellaplug/umbrellaplug.github.io)
 with optional scene skipping and subtitle-based word silencing. This project is
@@ -9,7 +9,7 @@ notices are retained in the add-on source directories.
 on a real Kodi/Fire TV device. Automated tests cover parsing and playback logic;
 they do not establish child-safe playback or complete filter coverage.
 
-**Installation status:** There is no published Umbrella JR release or Kodi update
+**Installation status:** There is no published Umbrella Family release or Kodi update
 repository yet. The ZIPs and repository installers inherited from upstream do
 not contain the Family Filters changes. Build from the source directories below
 for testing. The development add-on still uses `plugin.video.umbrella`, so a
@@ -24,7 +24,7 @@ this repository's root:
 
 ```sh
 cd omega
-zip -r /tmp/umbrella-jr-kodi21-beta.zip plugin.video.umbrella \
+zip -r /tmp/umbrella-family-kodi21-beta.zip plugin.video.umbrella \
   -x '*/__pycache__/*' '*.pyc' '*/.DS_Store'
 ```
 
