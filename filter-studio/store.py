@@ -429,6 +429,26 @@ class FilterStore:
             cur = conn.execute('DELETE FROM filter_sheets WHERE id = ?', (sheet_id,))
             return cur.rowcount > 0
 
+    def delete_sheets_for_title(self, imdb, media_type='movie', season=None, episode=None):
+        imdb_clean = str(imdb or '').strip().lower()
+        if not re.fullmatch(r'tt\d{7,10}', imdb_clean):
+            return 0
+        mtype = str(media_type or 'movie').strip().lower()
+        if mtype not in ('movie', 'episode'):
+            return 0
+        with closing(self._connect()) as conn, conn:
+            if mtype == 'episode' and season is not None and episode is not None:
+                cur = conn.execute(
+                    'DELETE FROM filter_sheets WHERE LOWER(imdb) = ? AND media_type = ? AND season = ? AND episode = ?',
+                    (imdb_clean, mtype, int(season), int(episode)),
+                )
+            else:
+                cur = conn.execute(
+                    'DELETE FROM filter_sheets WHERE LOWER(imdb) = ? AND media_type = ?',
+                    (imdb_clean, mtype),
+                )
+            return int(cur.rowcount or 0)
+
     # --- Canonical AI Content Guides + Revisions + Jobs ---
     def guide_count(self):
         with closing(self._connect()) as conn:
@@ -550,10 +570,36 @@ class FilterStore:
             ))
         return self.get_guide(guide_id)
 
-    def delete_guide(self, guide_id):
+    def delete_guide(self, guide_id, delete_sheets=False):
         if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(guide_id or '')):
             return False
         with closing(self._connect()) as conn, conn:
+            guide_row = conn.execute(
+                'SELECT imdb, media_type, season_number, episode_number FROM content_guides WHERE id = ?',
+                (guide_id,),
+            ).fetchone()
+            if not guide_row:
+                return False
+            if delete_sheets:
+                pub_rows = conn.execute(
+                    'SELECT published_sheet_id FROM guide_configs WHERE guide_id = ? AND published_sheet_id IS NOT NULL',
+                    (guide_id,),
+                ).fetchall()
+                for pr in pub_rows:
+                    conn.execute('DELETE FROM filter_sheets WHERE id = ?', (pr['published_sheet_id'],))
+                imdb_clean = str(guide_row['imdb'] or '').strip().lower()
+                mtype = 'episode' if guide_row['media_type'] == 'episode' else 'movie'
+                if re.fullmatch(r'tt\d{7,10}', imdb_clean):
+                    if mtype == 'episode' and guide_row['season_number'] is not None and guide_row['episode_number'] is not None:
+                        conn.execute(
+                            'DELETE FROM filter_sheets WHERE LOWER(imdb) = ? AND media_type = ? AND season = ? AND episode = ?',
+                            (imdb_clean, mtype, int(guide_row['season_number']), int(guide_row['episode_number'])),
+                        )
+                    else:
+                        conn.execute(
+                            'DELETE FROM filter_sheets WHERE LOWER(imdb) = ? AND media_type = ?',
+                            (imdb_clean, mtype),
+                        )
             conn.execute('DELETE FROM guide_revisions WHERE guide_id = ?', (guide_id,))
             conn.execute('DELETE FROM guide_configs WHERE guide_id = ?', (guide_id,))
             cur = conn.execute('DELETE FROM content_guides WHERE id = ?', (guide_id,))
@@ -699,10 +745,18 @@ class FilterStore:
             ''', (sheet_id, now, guide_id, config_id))
         return self.get_config(guide_id, config_id)
 
-    def delete_config(self, guide_id, config_id):
+    def delete_config(self, guide_id, config_id, delete_sheet=False):
         if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(config_id or '')):
             return False
         with closing(self._connect()) as conn, conn:
+            row = conn.execute(
+                'SELECT published_sheet_id FROM guide_configs WHERE guide_id = ? AND id = ?',
+                (guide_id, config_id),
+            ).fetchone()
+            if not row:
+                return False
+            if delete_sheet and row['published_sheet_id']:
+                conn.execute('DELETE FROM filter_sheets WHERE id = ?', (row['published_sheet_id'],))
             cur = conn.execute('DELETE FROM guide_configs WHERE guide_id = ? AND id = ?', (guide_id, config_id))
             return cur.rowcount > 0
 

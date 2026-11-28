@@ -594,11 +594,15 @@ def make_handler(
             self._send_json(404, {'error': 'Not found'})
 
         def do_DELETE(self):
-            path = urlsplit(self.path).path
+            parsed = urlsplit(self.path)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+
             m_cfg_del = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/configs/([a-zA-Z0-9_-]{4,64})', path)
             if m_cfg_del:
                 gid, cid = m_cfg_del.group(1), m_cfg_del.group(2)
-                if not store.delete_config(gid, cid):
+                del_sheet = str(qs.get('delete_sheet', ['0'])[0]).lower() in ('1', 'true', 'yes')
+                if not store.delete_config(gid, cid, delete_sheet=del_sheet):
                     self._send_json(404, {'error': 'Configuration not found'})
                     return
                 updated_guide = store.get_guide(gid)
@@ -607,10 +611,20 @@ def make_handler(
 
             m_guide = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})', path)
             if m_guide:
-                if not store.delete_guide(m_guide.group(1)):
+                del_sheets = str(qs.get('delete_sheets', ['0'])[0]).lower() in ('1', 'true', 'yes')
+                if not store.delete_guide(m_guide.group(1), delete_sheets=del_sheets):
                     self._send_json(404, {'error': 'Content guide not found'})
                     return
                 self._send_json(200, {'deleted': True, 'id': m_guide.group(1)})
+                return
+
+            if path == '/api/filters/by-title':
+                imdb = (qs.get('imdb', [''])[0] or '').strip()
+                mtype = (qs.get('type', ['movie'])[0] or 'movie').strip().lower()
+                season = int(qs['season'][0]) if qs.get('season') and qs['season'][0].isdigit() else None
+                episode = int(qs['episode'][0]) if qs.get('episode') and qs['episode'][0].isdigit() else None
+                removed = store.delete_sheets_for_title(imdb, media_type=mtype, season=season, episode=episode)
+                self._send_json(200, {'deleted': True, 'count': removed})
                 return
 
             m_item = re.fullmatch(r'/api/filters/([a-zA-Z0-9_-]{4,64})', path)

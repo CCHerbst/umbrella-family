@@ -836,11 +836,11 @@
             <div class="sheet-card-meta" id="gd-meta-pills" style="margin-top:6px;"></div>
           </div>
           <div class="toolbar">
-            <button class="btn btn-primary" id="gd-publish-btn" type="button">Publish CleanCut Filter to Kodi</button>
+            <button class="btn btn-primary" id="gd-publish-btn" type="button">Save</button>
             <button class="btn btn-sm" id="gd-refresh-btn" type="button">Regenerate</button>
             <a class="btn btn-sm" id="gd-dl-csv" href="#" download>CSV</a>
             <a class="btn btn-sm" id="gd-dl-md" href="#" download>Markdown</a>
-            <button class="btn btn-sm btn-danger" id="gd-delete-btn" type="button">Delete</button>
+            <button class="btn btn-sm btn-danger" id="gd-delete-btn" type="button">Delete Film</button>
           </div>
         </div>
 
@@ -874,10 +874,10 @@
           <div class="config-active-bar hidden" id="gd-config-active-bar">
             <div id="gd-config-active-desc"></div>
             <div class="toolbar">
-              <button type="button" class="btn btn-sm btn-primary" id="gd-cfg-publish-btn">Publish to Kodi</button>
+              <button type="button" class="btn btn-sm btn-primary" id="gd-cfg-publish-btn">Save</button>
               <button type="button" class="btn btn-sm" id="gd-cfg-dup-btn">Duplicate</button>
               <button type="button" class="btn btn-sm" id="gd-cfg-rename-btn">Rename</button>
-              <button type="button" class="btn btn-sm btn-danger" id="gd-cfg-delete-btn">Delete</button>
+              <button type="button" class="btn btn-sm btn-danger" id="gd-cfg-delete-btn">Delete Group</button>
             </div>
           </div>
         </div>
@@ -986,9 +986,10 @@
             <p class="card-sub">Standard <strong>MovieContentFilter 1.1.0 (.mcf)</strong> with multi-version age groups — pulls directly into Umbrella Family on Kodi.</p>
           </div>
           <div class="toolbar">
-            <button class="btn btn-primary" id="save-btn" type="button">Save Filter</button>
+            <button class="btn btn-primary" id="save-btn" type="button">Save</button>
             <button class="btn btn-sky" id="age-version-btn" type="button" style="display:none;">+ Age-Group Version</button>
-            <button class="btn btn-danger" id="delete-btn" type="button" style="display:none;">Delete</button>
+            <button class="btn btn-danger" id="delete-btn" type="button" style="display:none;">Delete Version</button>
+            <button class="btn btn-sm btn-danger" id="delete-film-btn" type="button" style="display:none;">Delete Film</button>
           </div>
         </div>
 
@@ -1193,7 +1194,7 @@
   <div class="modal-backdrop" id="new-config-modal">
     <div class="modal">
       <h2>Create Viewer Configuration</h2>
-      <p class="card-sub">Adds a named profile (e.g., <strong>Kids (8+)</strong> or <strong>Teens (13+)</strong>) on top of this film's guide. Timestamps stay shared; each configuration keeps its own row switches and publishes as its own selectable version in Kodi.</p>
+      <p class="card-sub">Adds a named profile (e.g., <strong>Kids (8+)</strong> or <strong>Teens (13+)</strong>) on top of this film's guide. Timestamps stay shared; each configuration keeps its own row switches and saves as its own selectable version in Kodi.</p>
       <div class="preset-grid">
         <button type="button" class="preset-btn" data-cfg-preset="kids_8">
           <strong>Kids (8+) · Strict</strong>
@@ -1225,10 +1226,10 @@
     </div>
   </div>
 
-  <!-- Publish Guide -> Kodi Age-Group Filter Modal -->
+  <!-- Save Guide -> Kodi Filter (.mcf) Modal -->
   <div class="modal-backdrop" id="publish-modal">
     <div class="modal">
-      <h2 id="pub-modal-title">Publish Age-Group Filter Sheet to Kodi (.mcf)</h2>
+      <h2 id="pub-modal-title">Save Filter for Kodi (.mcf)</h2>
       <p class="card-sub" id="pub-modal-sub">Creates a Kodi-ready <strong>MovieContentFilter 1.1.0</strong> version from this canonical guide without altering underlying content intensities.</p>
       <div id="pub-config-summary" class="alert hidden" style="margin-top:12px;"></div>
       <div class="grid-2" style="margin-top:12px;">
@@ -1276,7 +1277,7 @@
       </div>
       <div class="modal-actions">
         <button class="btn" id="pub-cancel" type="button">Cancel</button>
-        <button class="btn btn-primary" id="pub-submit" type="button">Publish Filter Sheet</button>
+        <button class="btn btn-primary" id="pub-submit" type="button">Save</button>
       </div>
     </div>
   </div>
@@ -1805,9 +1806,9 @@
       configs.forEach(c => {
         const isAct = activeCfg && activeCfg.id === c.id;
         const syncBadge = c.syncStatus === 'synced'
-          ? '<span class="badge badge-teal">Published ✓</span>'
+          ? '<span class="badge badge-teal">Saved ✓</span>'
           : (c.syncStatus === 'needs_sync'
-            ? '<span class="badge badge-amber">Needs Sync</span>'
+            ? '<span class="badge badge-amber">Unsaved</span>'
             : '<span class="badge">Draft</span>');
         pills.push(`
           <button type="button" class="config-pill ${isAct ? 'active' : ''}" data-select-cfg="${esc(c.id)}">
@@ -1843,16 +1844,16 @@
       if (activeCfg) {
         actBar.classList.remove('hidden');
         const syncLabel = activeCfg.syncStatus === 'synced'
-          ? 'Synced with Kodi'
-          : (activeCfg.syncStatus === 'needs_sync' ? 'Modified since last Kodi publish' : 'Not yet published to Kodi');
+          ? 'Saved for Kodi'
+          : (activeCfg.syncStatus === 'needs_sync' ? 'Unsaved changes' : 'Not yet saved for Kodi');
         $('gd-config-active-desc').innerHTML =
           `Editing <strong style="color:var(--ink);">${esc(activeCfg.name)}</strong> · ${activeCfg.enabledCount ?? 0} of ${allCount} rows enabled · <span>${syncLabel}</span>`;
-        const pubVerb = activeCfg.publishedSheetId ? `Sync "${activeCfg.name}" to Kodi` : `Publish "${activeCfg.name}" to Kodi`;
-        $('gd-cfg-publish-btn').textContent = pubVerb;
-        pubTopBtn.textContent = pubVerb;
+        const saveVerb = `Save "${activeCfg.name}"`;
+        $('gd-cfg-publish-btn').textContent = 'Save';
+        pubTopBtn.textContent = saveVerb;
       } else {
         actBar.classList.add('hidden');
-        pubTopBtn.textContent = 'Publish CleanCut Filter to Kodi';
+        pubTopBtn.textContent = 'Save';
       }
     }
 
@@ -2654,12 +2655,15 @@
       });
     });
     $('gd-delete-btn').addEventListener('click', async () => {
-      if (!currentGuide || !confirm('Delete this saved Content Guide and its human revisions?')) return;
-      await api('/api/guides/' + currentGuide.id, { method: 'DELETE' });
+      if (!currentGuide) return;
+      const title = currentGuide.media?.title || 'this film';
+      if (!confirm(`Delete "${title}" — including its Content Guide, all filter groups, and all saved Kodi filters?`)) return;
+      await api('/api/guides/' + currentGuide.id + '?delete_sheets=1', { method: 'DELETE' });
       currentGuide = null;
+      activeConfigId = null;
       $('guide-detail-card').classList.add('hidden');
-      await refreshGuides();
-      toast('Content Guide deleted');
+      await Promise.all([refreshGuides(), refreshLibrary()]);
+      toast(`Deleted "${title}" and its saved filters`);
     });
 
     // Viewer Configurations UI Handlers
@@ -2705,13 +2709,17 @@
     });
     $('gd-cfg-delete-btn')?.addEventListener('click', async () => {
       const activeCfg = getActiveConfig();
-      if (!currentGuide || !activeCfg || !confirm(`Delete configuration "${activeCfg.name}"? (Your Master Guide and any other configurations are untouched.)`)) return;
+      if (!currentGuide || !activeCfg) return;
+      const msg = activeCfg.publishedSheetId
+        ? `Delete filter group "${activeCfg.name}" and remove its saved filter from Kodi? (Your Master Guide and any other groups stay intact.)`
+        : `Delete filter group "${activeCfg.name}"? (Your Master Guide and any other groups stay intact.)`;
+      if (!confirm(msg)) return;
       try {
-        const res = await api(`/api/guides/${currentGuide.id}/configs/${encodeURIComponent(activeCfg.id)}`, { method: 'DELETE' });
+        const res = await api(`/api/guides/${currentGuide.id}/configs/${encodeURIComponent(activeCfg.id)}?delete_sheet=1`, { method: 'DELETE' });
         currentGuide = res.guide;
         activeConfigId = null;
         renderGuideDetail();
-        await refreshGuides(currentGuide.id);
+        await Promise.all([refreshGuides(currentGuide.id), refreshLibrary()]);
         toast(`Deleted "${activeCfg.name}"`);
       } catch (e) { toast(e.message, true); }
     });
@@ -2720,12 +2728,10 @@
       if (!currentGuide) return;
       const activeCfg = getActiveConfig();
       if (activeCfg) {
-        $('pub-modal-title').textContent = activeCfg.publishedSheetId
-          ? `Sync "${activeCfg.name}" to Kodi (.mcf)`
-          : `Publish "${activeCfg.name}" to Kodi (.mcf)`;
+        $('pub-modal-title').textContent = `Save "${activeCfg.name}" (.mcf)`;
         $('pub-modal-sub').textContent = activeCfg.publishedSheetId
-          ? 'Updates the existing Kodi filter sheet for this configuration in place (no duplicate versions created).'
-          : 'Publishes this exact configuration as a selectable version in Umbrella Family on Kodi.';
+          ? 'Updates the existing saved Kodi filter for this group in place (no duplicate versions created).'
+          : 'Saves this filter group as a selectable version in Umbrella Family on Kodi.';
         $('pub-ver').value = activeCfg.name;
         $('pub-ver').readOnly = true;
         $('pub-rules-wrap').classList.add('hidden');
@@ -2736,20 +2742,20 @@
           `(${activeCfg.verifiedEnabledCount ?? 0} verified, ${activeCfg.approxEnabledCount ?? 0} approximate` +
           `${activeCfg.untimedEnabledCount ? `, ${activeCfg.untimedEnabledCount} untimed omitted` : ''}).`;
         $('pub-inc-approx').checked = (activeCfg.verifiedEnabledCount === 0 && (activeCfg.approxEnabledCount || 0) > 0);
-        $('pub-submit').textContent = activeCfg.publishedSheetId ? `Sync "${activeCfg.name}"` : `Publish "${activeCfg.name}"`;
+        $('pub-submit').textContent = 'Save';
       } else {
-        $('pub-modal-title').textContent = 'Publish Age-Group Filter Sheet to Kodi (.mcf)';
-        $('pub-modal-sub').textContent = 'Creates a Kodi-ready MovieContentFilter 1.1.0 version from this canonical guide without altering underlying content intensities.';
+        $('pub-modal-title').textContent = 'Save Filter (.mcf)';
+        $('pub-modal-sub').textContent = 'Saves a Kodi-ready MovieContentFilter 1.1.0 version from this guide without altering underlying content intensities.';
         $('pub-ver').readOnly = false;
         $('pub-rules-wrap').classList.remove('hidden');
         $('pub-config-summary').classList.add('hidden');
         $('pub-flag-rel').checked = $('gd-flag-rel').checked;
-        $('pub-submit').textContent = 'Publish Filter Sheet';
+        $('pub-submit').textContent = 'Save';
       }
       $('publish-modal').classList.add('open');
     }
 
-    // Publish Guide or Active Configuration -> Kodi Filter Sheet Modal
+    // Save Guide or Active Configuration -> Kodi Filter Sheet Modal
     $('gd-publish-btn').addEventListener('click', openPublishModal);
     $('gd-cfg-publish-btn')?.addEventListener('click', openPublishModal);
     $('pub-cancel').addEventListener('click', () => $('publish-modal').classList.remove('open'));
@@ -2769,7 +2775,7 @@
           $('publish-modal').classList.remove('open');
           renderConfigBar();
           await refreshLibrary(res.sheet.id);
-          toast(`${res.updated ? 'Updated' : 'Published'} "${res.sheet.version_label}" for Kodi (.mcf ready!)`);
+          toast(`Saved "${res.sheet.version_label}" (.mcf ready for Kodi)`);
           return;
         }
         const created = await api(`/api/guides/${currentGuide.id}/publish-filter`, {
@@ -2788,7 +2794,7 @@
         $('publish-modal').classList.remove('open');
         await refreshLibrary(created.id);
         switchView('sheets');
-        toast(`Published "${created.version_label}" for Kodi (.mcf ready!)`);
+        toast(`Saved "${created.version_label}" (.mcf ready for Kodi)`);
       } catch (e) { toast(e.message, true); }
     });
 
@@ -2938,6 +2944,7 @@
       const show = Boolean(id);
       $('age-version-btn').style.display = show ? '' : 'none';
       $('delete-btn').style.display = show ? '' : 'none';
+      $('delete-film-btn').style.display = show ? '' : 'none';
       for (const ext of ['mcf', 'edl', 'skp']) {
         const a = $('dl-' + ext);
         a.style.display = show ? '' : 'none';
@@ -3072,9 +3079,31 @@
       if (!currentId || !confirm('Delete this saved filter version?')) return;
       try {
         await api('/api/filters/' + currentId, { method: 'DELETE' });
-        currentId = null; await refreshLibrary();
+        currentId = null; await Promise.all([refreshLibrary(), refreshGuides(currentGuide?.id)]);
         if (!sheets.length) populateForm(null);
-        toast('Deleted filter sheet');
+        toast('Deleted filter version');
+      } catch (e) { toast(e.message, true); }
+    });
+    $('delete-film-btn').addEventListener('click', async () => {
+      const cur = sheets.find(s => s.id === currentId);
+      if (!cur || !cur.imdb) return;
+      const sameTitle = sheets.filter(s =>
+        s.imdb === cur.imdb && s.media_type === cur.media_type &&
+        (cur.media_type !== 'episode' || (s.season === cur.season && s.episode === cur.episode))
+      );
+      const count = sameTitle.length || 1;
+      if (!confirm(`Delete ALL ${count} saved filter version(s) for "${cur.title}"?`)) return;
+      try {
+        const qs = new URLSearchParams({ imdb: cur.imdb, type: cur.media_type || 'movie' });
+        if (cur.media_type === 'episode' && cur.season != null && cur.episode != null) {
+          qs.set('season', String(cur.season));
+          qs.set('episode', String(cur.episode));
+        }
+        const res = await api('/api/filters/by-title?' + qs.toString(), { method: 'DELETE' });
+        currentId = null;
+        await Promise.all([refreshLibrary(), refreshGuides(currentGuide?.id)]);
+        if (!sheets.length) populateForm(null);
+        toast(`Deleted ${res.count} filter version(s) for "${cur.title}"`);
       } catch (e) { toast(e.message, true); }
     });
 

@@ -665,6 +665,38 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertIn('SKIP 01:31:40 - 01:33:30 (5500.000 - 5610.000 seconds)', review_text)
         self.assertIn('Jack sketches Rose on sofa', review_text)
 
+        # 10. Deleting a filter group with ?delete_sheet=1 removes BOTH the group and its Kodi .mcf filter!
+        code, del_cfg = self._req('DELETE', '/api/guides/%s/configs/%s?delete_sheet=1' % (gid, c13['id']))
+        self.assertEqual(code, 200)
+        self.assertTrue(del_cfg['deleted'])
+        self.assertEqual(len(del_cfg['guide']['configs']), 1)
+        code, _ = self._req('GET', '/api/filters/%s.mcf' % pub13['sheet']['id'])
+        self.assertEqual(code, 404)
+        # Kids 8+ filter still exists!
+        code, _ = self._req('GET', '/api/filters/%s.mcf' % sheet8_id)
+        self.assertEqual(code, 200)
+
+        # 11. Deleting the film guide with ?delete_sheets=1 removes the guide, remaining configs, and all film filters!
+        code, del_film = self._req('DELETE', '/api/guides/%s?delete_sheets=1' % gid)
+        self.assertEqual(code, 200)
+        self.assertTrue(del_film['deleted'])
+        code, remaining = self._req('GET', '/api/filters?imdb=tt0120338&type=movie')
+        self.assertEqual(code, 200)
+        self.assertEqual(remaining['filters'], [])
+
+        # 12. DELETE /api/filters/by-title deletes all saved versions for a film in one call
+        for ver in ('Kids (8+)', 'Teens (13+)'):
+            self._req('POST', '/api/filters', {
+                'title': 'Example Film', 'year': 2020, 'imdb': 'tt7777777', 'media_type': 'movie',
+                'version_label': ver, 'edition': 'Theatrical',
+                'segments': [{'start': 10, 'end': 20, 'categories': ['language'], 'intensity': 'high', 'action': 'mute'}],
+            })
+        code, del_all = self._req('DELETE', '/api/filters/by-title?imdb=tt7777777&type=movie')
+        self.assertEqual(code, 200)
+        self.assertEqual(del_all['count'], 2)
+        code, after_all = self._req('GET', '/api/filters?imdb=tt7777777&type=movie')
+        self.assertEqual(after_all['filters'], [])
+
 
 class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
     def test_search_parental_guides_omits_response_format_and_falls_back_to_online_and_prose(self):
