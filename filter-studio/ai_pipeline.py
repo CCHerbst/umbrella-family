@@ -204,48 +204,79 @@ class OpenRouterProvider:
         except (TimeoutError, OSError, URLError) as exc:
             raise ProviderError('timeout', 'OpenRouter request timed out or network failed: %s' % exc, retryable=True)
 
-    def chat_json(self, system_prompt, user_data, model=None, json_schema=None, max_retries=2):
+    def _extract_citations(self, data, msg):
+        """Extract real web citation URLs attached by Perplexity Sonar or OpenRouter :online."""
+        urls = []
+        for raw in (data.get('citations') or []):
+            if isinstance(raw, str) and raw.startswith('http') and raw not in urls:
+                urls.append(raw)
+        for ann in (msg.get('annotations') or []):
+            if not isinstance(ann, dict):
+                continue
+            uc = ann.get('url_citation') if isinstance(ann.get('url_citation'), dict) else ann
+            u = uc.get('url') if isinstance(uc, dict) else None
+            if isinstance(u, str) and u.startswith('http') and u not in urls:
+                urls.append(u)
+        return urls
+
+    def _chat_completion(self, messages, model=None, json_schema=None, use_response_format=True, timeout=None):
+        chosen_model = model or self.model
+        payload = {
+            'model': chosen_model,
+            'temperature': 0.1,
+            'messages': messages,
+        }
+        if use_response_format:
+            if json_schema:
+                payload['response_format'] = {'type': 'json_schema', 'json_schema': json_schema}
+            else:
+                payload['response_format'] = {'type': 'json_object'}
+        data = self._post('/chat/completions', payload, timeout=timeout)
+        self.usage['calls'] += 1
+        if chosen_model not in self.usage['modelsUsed']:
+            self.usage['modelsUsed'].append(chosen_model)
+        u = data.get('usage') or {}
+        pt = int(u.get('prompt_tokens') or 0)
+        ct = int(u.get('completion_tokens') or 0)
+        self.usage['promptTokens'] += pt
+        self.usage['completionTokens'] += ct
+        cost = float(u.get('cost') or ((pt * 0.0000005) + (ct * 0.0000015)))
+        self.usage['estimatedCostUsd'] = round(self.usage['estimatedCostUsd'] + cost, 6)
+
+        choices = data.get('choices') or []
+        if not choices:
+            raise ProviderError('malformed_output', 'Model returned no choices', retryable=True)
+        msg = choices[0].get('message') or {}
+        if msg.get('refusal'):
+            raise ProviderError('refusal', 'Model refused request: %s' % str(msg['refusal'])[:160])
+        return msg.get('content') or '', self._extract_citations(data, msg)
+
+    def chat_json(self, system_prompt, user_data, model=None, json_schema=None,
+                  max_retries=2, use_response_format=True):
         chosen_model = model or self.model
         last_err = None
         messages = [
             {'role': 'system', 'content': system_prompt},
             {'role': 'user', 'content': json.dumps(user_data, ensure_ascii=False)},
         ]
+        send_rf = bool(use_response_format)
         for attempt in range(max_retries + 1):
-            payload = {
-                'model': chosen_model,
-                'temperature': 0.1,
-                'messages': messages,
-            }
-            if json_schema and attempt == 0:
-                payload['response_format'] = {'type': 'json_schema', 'json_schema': json_schema}
-            else:
-                payload['response_format'] = {'type': 'json_object'}
             try:
-                data = self._post('/chat/completions', payload)
-                self.usage['calls'] += 1
-                if chosen_model not in self.usage['modelsUsed']:
-                    self.usage['modelsUsed'].append(chosen_model)
-                u = data.get('usage') or {}
-                pt = int(u.get('prompt_tokens') or 0)
-                ct = int(u.get('completion_tokens') or 0)
-                self.usage['promptTokens'] += pt
-                self.usage['completionTokens'] += ct
-                cost = float(u.get('cost') or ((pt * 0.0000005) + (ct * 0.0000015)))
-                self.usage['estimatedCostUsd'] = round(self.usage['estimatedCostUsd'] + cost, 6)
-
-                choices = data.get('choices') or []
-                if not choices:
-                    raise ProviderError('malformed_output', 'Model returned no choices', retryable=True)
-                msg = choices[0].get('message') or {}
-                if msg.get('refusal'):
-                    raise ProviderError('refusal', 'Model refused request: %s' % str(msg['refusal'])[:160])
-                content = msg.get('content')
+                content, _ = self._chat_completion(
+                    messages,
+                    model=chosen_model,
+                    json_schema=json_schema if attempt == 0 else None,
+                    use_response_format=send_rf,
+                )
                 return _extract_json_block(content), content
             except ProviderError as err:
                 last_err = err
-                if err.code == 'refusal' or err.code == 'auth_error' or err.code == 'budget_exceeded':
+                if err.code in ('refusal', 'auth_error', 'budget_exceeded'):
                     raise
+                # Many search/upstream models reject response_format with HTTP 400 -> retry once cleanly without it!
+                if send_rf and 'HTTP 400' in str(err) and attempt < max_retries:
+                    send_rf = False
+                    continue
                 if not err.retryable or attempt >= max_retries:
                     raise
                 if err.code == 'malformed_output':
@@ -258,7 +289,9 @@ class OpenRouterProvider:
         raise last_err or ProviderError('provider_error', 'Unknown OpenRouter failure')
 
     def search_parental_guides(self, media):
-        """Stage B web search adapter using OpenRouter's online search model (e.g. perplexity/sonar or :online)."""
+        """Stage B web search adapter using Perplexity Sonar (without response_format)
+        with automatic fallback to OpenRouter's built-in `:online` web search plugin.
+        """
         if not self.is_configured():
             return []
         ep_part = ''
@@ -267,30 +300,80 @@ class OpenRouterProvider:
             if media.get('episodeTitle'):
                 ep_part += ' "%s"' % media['episodeTitle']
         query = (
-            'Find published parental content guides, official age rating advisories (MPAA/BBFC/CSM/IMDb Parents Guide), '
-            'and any published scene-level content notes specifically for %s "%s" (%s)%s (IMDb: %s). '
-            'Do NOT mix in scenes from other episodes or remakes. Return strict JSON: '
-            '{"sources":[{"title":"...","url":"https://...","sourceClass":"published_timestamped_guide|official_advisory_or_review","editionMatch":"probable|unknown","text":"concise factual summary of cited parental advisories and any published timestamps actually listed by the source"}]}'
+            'Search published parental content guides and official advisories (IMDb Parents Guide, Common Sense Media, '
+            'Kids-In-Mind, DoesTheDogDie, BBFC, MPAA) specifically for %s "%s" (%s)%s (IMDb: %s). '
+            'List specific scenes and concerns across nudity, sexual content, violence, peril, death, suicide/self-harm, '
+            'disturbing imagery, substance use, abuse, and profanity/language, including any scene timestamps ONLY if a '
+            'published source explicitly lists them. Do NOT mix in scenes from other episodes or remakes. '
+            'Return ONLY a valid JSON object (no markdown fences) with this exact structure: '
+            '{"sources":[{"title":"...","url":"https://...","sourceClass":"published_timestamped_guide|official_advisory_or_review","editionMatch":"probable|unknown","text":"detailed factual summary of cited scenes and concerns"}]}'
             % (media.get('type', 'movie'), media.get('title', ''), media.get('releaseYear') or 'year unknown',
                ep_part, media.get('imdb') or 'unknown')
         )
-        parsed, _ = self.chat_json(
-            'You are a factual research retrieval assistant. Gather published parental advisory facts with real URLs. '
-            'Never invent URLs or timestamps that are not present in retrieved sources. Return JSON only.',
-            {'query': query},
-            model=self.search_model,
-            max_retries=1,
-        )
+        messages = [
+            {
+                'role': 'system',
+                'content': (
+                    'You are a factual research retrieval assistant. Gather published parental advisory facts '
+                    'with real source URLs. Never invent URLs or timestamps that are not present in retrieved sources. '
+                    'Output valid JSON only.'
+                ),
+            },
+            {'role': 'user', 'content': query},
+        ]
+
+        # Try configured search model (e.g. perplexity/sonar) first, then OpenRouter :online fallback
+        online_fallback = self.model if self.model.endswith(':online') else (self.model + ':online')
+        search_models = [self.search_model]
+        if online_fallback not in search_models:
+            search_models.append(online_fallback)
+
+        content = ''
+        citations = []
+        last_err = None
+        for smodel in search_models:
+            try:
+                content, citations = self._chat_completion(
+                    messages, model=smodel, use_response_format=False, timeout=28.0,
+                )
+                if content and content.strip():
+                    break
+            except ProviderError as err:
+                last_err = err
+                if err.code in ('auth_error', 'budget_exceeded'):
+                    raise
+                continue
+
+        if not content or not content.strip():
+            if last_err:
+                raise last_err
+            return []
+
         out = []
-        for item in (parsed.get('sources') or [])[:8]:
-            if isinstance(item, dict) and item.get('text'):
+        try:
+            parsed = _extract_json_block(content)
+            for idx, item in enumerate((parsed.get('sources') or [])[:8]):
+                if isinstance(item, dict) and item.get('text'):
+                    url = item.get('url') or (citations[idx] if idx < len(citations) else None)
+                    out.append({
+                        'title': item.get('title') or 'Web Parental Guide',
+                        'url': url,
+                        'sourceClass': item.get('sourceClass') or 'official_advisory_or_review',
+                        'sourceType': 'openrouter_web_search',
+                        'editionMatch': item.get('editionMatch') or 'unknown',
+                        'text': str(item.get('text'))[:6000],
+                    })
+        except ProviderError:
+            # Prose fallback: Perplexity sometimes returns factual prose + citations instead of strict JSON
+            clean_prose = str(content).strip()[:6000]
+            if len(clean_prose) >= 60:
                 out.append({
-                    'title': item.get('title') or 'Web Parental Guide',
-                    'url': item.get('url'),
-                    'sourceClass': item.get('sourceClass') or 'official_advisory_or_review',
+                    'title': 'Web Parental Guide Research (%s)' % media.get('title', ''),
+                    'url': citations[0] if citations else None,
+                    'sourceClass': 'official_advisory_or_review',
                     'sourceType': 'openrouter_web_search',
-                    'editionMatch': item.get('editionMatch') or 'unknown',
-                    'text': str(item.get('text'))[:6000],
+                    'editionMatch': 'unknown',
+                    'text': clean_prose,
                 })
         return out
 
@@ -310,12 +393,15 @@ class JevDecisionProvider:
         self.model = (model or DEFAULT_JEV_MODEL).strip()
         self.timeout = timeout
         self._post_fn = post_fn
+        self._tripped = False
         self.usage = {'calls': 0, 'model': self.model}
 
     def is_configured(self):
-        return bool(self.api_key)
+        return bool(self.api_key or self._post_fn is not None) and not self._tripped
 
     def decide(self, state, questions):
+        if self._tripped:
+            raise ProviderError('provider_error', 'Jev Decisions circuit breaker open')
         if not self.api_key and self._post_fn is None:
             raise ProviderError('auth_error', 'OPENROUTER_API_KEY required for Jev Decisions API')
         payload = {
@@ -345,6 +431,8 @@ class JevDecisionProvider:
         except HTTPError as err:
             code = err.code
             err.close()
+            if code in (400, 401, 403, 404, 405, 422):
+                self._tripped = True
             raise ProviderError('provider_error', 'Jev Decisions HTTP %d' % code, retryable=(code >= 500 or code == 429))
         except Exception as exc:
             raise ProviderError('timeout', 'Jev Decisions request failed: %s' % exc, retryable=True)
@@ -361,7 +449,11 @@ class JevDecisionProvider:
             'verbal_abuse': 'Threatening, degrading, or hostile verbal abuse',
         }
         verdicts = []
+        consecutive_failures = 0
         for cand in candidates[:max_items]:
+            if self._tripped or consecutive_failures >= 2:
+                verdicts.append(None)
+                continue
             state = (
                 'Subtitle line: "%s"\nSurrounding dialogue context: "%s"\nFlagged candidate subtype: %s'
                 % (cand['cueText'][:280], cand['contextWindow'][:520], cand['proposedSubtype'])
@@ -386,6 +478,7 @@ class JevDecisionProvider:
                         'criteria': ['low', 'moderate', 'high', 'very_high'],
                     },
                 })
+                consecutive_failures = 0
                 answers = res.get('answers') or res.get('results') or res
                 prob = answers.get('is_concerning')
                 if isinstance(prob, dict):
@@ -408,13 +501,19 @@ class JevDecisionProvider:
                         'method': 'dictionary+jev',
                     })
             except Exception:
+                consecutive_failures += 1
+                if consecutive_failures >= 2:
+                    self._tripped = True
                 verdicts.append(None)  # Fallback per-item to deterministic contextual heuristic
         return verdicts
 
     def review_events(self, events, evidence_texts, sources_by_id, max_items=40):
         """Stage F independent auditor via Jev Noul + Score primitives."""
         audit_map = {}
+        consecutive_failures = 0
         for ev in events[:max_items]:
+            if self._tripped or consecutive_failures >= 2:
+                break
             snippets = []
             for eid in ev.get('evidenceIds', [])[:3]:
                 src = sources_by_id.get(eid) or {}
@@ -449,6 +548,7 @@ class JevDecisionProvider:
                         'criteria': ['low', 'moderate', 'high', 'very_high'],
                     },
                 })
+                consecutive_failures = 0
                 ans = res.get('answers') or res.get('results') or res
                 sup = ans.get('evidence_supports_event')
                 sup_p = float(sup.get('probability', sup.get('value', 0.7)) if isinstance(sup, dict) else (sup if sup is not None else 0.7))
@@ -476,6 +576,9 @@ class JevDecisionProvider:
                     'reviewNote': ' '.join(notes) if notes else None,
                 }
             except Exception:
+                consecutive_failures += 1
+                if consecutive_failures >= 2:
+                    self._tripped = True
                 continue
         return audit_map
 
@@ -846,7 +949,7 @@ def generate_content_guide(
                         row['contentConfidence'] = verdict['contentConfidence']
                         if verdict.get('reviewNote'):
                             row['reviewNote'] = verdict['reviewNote']
-        elif llm is not None and llm.is_configured() and request.get('runSecondPassReview', True):
+        if reviewer_used == 'deterministic_only' and llm is not None and llm.is_configured() and request.get('runSecondPassReview', True):
             try:
                 rev_payload = {
                     'media': media,
@@ -1032,7 +1135,7 @@ class GuideJobManager:
             }
             ckey = build_cache_key(probe_media, probe_media['language'])
             cached = self.store.get_guide_by_cache_key(ckey)
-            if cached:
+            if cached and (cached.get('rows') or cached.get('coverage') == 'full_review'):
                 job_id = 'job_' + uuid.uuid4().hex[:12]
                 job = self.store.create_job(job_id, ckey, request, status='ready', stage='ready',
                                             stage_label='Ready (cached)', guide_id=cached['id'])

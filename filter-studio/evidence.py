@@ -3,7 +3,9 @@ Bounded Evidence Retrieval (User assets, Public Time-Aligned Subtitles, Web Sear
 
 Pure Python stdlib only — never scraps restricted media or circumvents DRM.
 """
+import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -16,9 +18,11 @@ from guide_schema import (
 )
 
 USER_AGENT = 'UmbrellaFamilyFilterStudio/2.0'
+OPENSUBTITLES_REST_UA = 'TemporaryUserAgent'
 MAX_SUBTITLE_BYTES = 2 * 1024 * 1024
 ALLOWED_SUB_HOSTS = frozenset((
     'opensubtitles-v3.strem.io',
+    'subs5.strem.io',
     'dl.opensubtitles.org',
     'rest.opensubtitles.org',
 ))
@@ -37,11 +41,11 @@ def _http_get_json(url, headers=None, timeout=6.0, max_bytes=524288):
         return json.loads(resp.read(max_bytes).decode('utf-8', 'ignore'))
 
 
-def _http_get_text_allowed(url, allowed_hosts, timeout=8.0, max_bytes=MAX_SUBTITLE_BYTES):
+def _http_get_text_allowed(url, allowed_hosts, timeout=8.0, max_bytes=MAX_SUBTITLE_BYTES, user_agent=None):
     parsed = urlsplit(url)
     if parsed.scheme != 'https' or (parsed.hostname or '').lower() not in allowed_hosts:
         raise ValueError('Disallowed subtitle host: %s' % parsed.hostname)
-    req = Request(url, headers={'User-Agent': USER_AGENT, 'Accept': '*/*'})
+    req = Request(url, headers={'User-Agent': user_agent or USER_AGENT, 'Accept': '*/*'})
     with urlopen(req, timeout=timeout) as resp:
         final_host = (urlsplit(resp.geturl()).hostname or '').lower()
         if final_host not in allowed_hosts:
@@ -49,6 +53,11 @@ def _http_get_text_allowed(url, allowed_hosts, timeout=8.0, max_bytes=MAX_SUBTIT
         raw = resp.read(max_bytes + 1)
         if len(raw) > max_bytes:
             raise ValueError('Subtitle download exceeded 2 MiB safety limit')
+    if raw[:2] == b'\x1f\x8b':
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+            raw = gz.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError('Decompressed subtitle exceeded 2 MiB safety limit')
     if raw.lstrip().startswith(b'<') and b'<html' in raw[:512].lower():
         raise ValueError('Subtitle endpoint returned HTML instead of subtitle text')
     try:
@@ -338,15 +347,105 @@ def resolve_media_identity(request, tmdb_api_key=None, fetcher_tmdb=None, fetche
     }
 
 
-# --- Stage B: Public Time-Aligned Subtitle Retrieval (Stremio OpenSubtitles v3 + dl.opensubtitles.org) ---
-def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None, language='en'):
+# --- Stage B: Public Time-Aligned Subtitle Retrieval (OpenSubtitles REST + Stremio fallback) ---
+def _parse_hms_approx(text):
+    m = re.match(r'^(\d{1,2}):(\d{2}):(\d{2})', str(text or '').strip())
+    if not m:
+        return None
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+
+
+def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episode=None,
+                              language='en', runtime_seconds=None):
+    """Query rest.opensubtitles.org (public, zero account required) and download the best single-CD SRT."""
+    imdb_digits = imdb_clean[2:]  # strip 'tt'
+    iso3 = ISO2_TO_ISO3.get((language or 'en').lower()[:2], 'eng')
+    if media_type == 'episode':
+        if season is None or episode is None:
+            return None
+        # Parameters MUST be in alphabetical order for rest.opensubtitles.org
+        url = 'https://rest.opensubtitles.org/search/episode-%d/imdbid-%s/season-%d/sublanguageid-%s' % (
+            int(episode), imdb_digits, int(season), iso3,
+        )
+    else:
+        url = 'https://rest.opensubtitles.org/search/imdbid-%s/sublanguageid-%s' % (imdb_digits, iso3)
+
+    items = _http_get_json(url, headers={'User-Agent': OPENSUBTITLES_REST_UA}, timeout=10.0, max_bytes=1024 * 1024)
+    if not isinstance(items, list) or not items:
+        return None
+
+    candidates = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        if str(it.get('SubFormat') or '').lower() != 'srt':
+            continue
+        if str(it.get('SubActualCD') or '1') != '1':
+            continue
+        dl = str(it.get('SubDownloadLink') or '').strip()
+        if not dl.startswith('https://'):
+            continue
+        candidates.append(it)
+    if not candidates:
+        return None
+
+    def _rank(it):
+        dl_cnt = int(it.get('SubDownloadsCnt') or 0) if str(it.get('SubDownloadsCnt') or '').isdigit() else 0
+        fps = str(it.get('MovieFPS') or '')
+        fps_ok = 0 if ('23.976' in fps or '23.98' in fps or fps.startswith('24')) else 1
+        rt_penalty = 0
+        last_ts = _parse_hms_approx(it.get('SubLastTS'))
+        if runtime_seconds and last_ts:
+            if last_ts < int(runtime_seconds * 0.55) or last_ts > int(runtime_seconds + 360):
+                rt_penalty = 2
+            elif abs(runtime_seconds - last_ts) > 1200:
+                rt_penalty = 1
+        return (rt_penalty, fps_ok, -dl_cnt)
+
+    candidates.sort(key=_rank)
+    for it in candidates[:4]:
+        dl_url = str(it.get('SubDownloadLink') or '').strip()
+        try:
+            text = _http_get_text_allowed(
+                dl_url, ALLOWED_SUB_HOSTS, timeout=10.0, user_agent=OPENSUBTITLES_REST_UA,
+            )
+            if '-->' in text:
+                return {
+                    'text': text,
+                    'url': dl_url,
+                    'filename': str(it.get('SubFileName') or it.get('IDSubtitleFile') or 'public.srt'),
+                    'language': (language or 'en').lower()[:2],
+                    'fps': it.get('MovieFPS'),
+                }
+        except Exception:
+            continue
+    return None
+
+
+def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None,
+                          language='en', runtime_seconds=None):
     """Fetch a public time-aligned SRT subtitle by IMDb ID (zero account required).
 
+    Tries rest.opensubtitles.org -> dl.opensubtitles.org first, then falls back to
+    opensubtitles-v3.strem.io if needed.
     Returns dict {text, url, filename, language, fps} or None if unavailable.
     """
     if not imdb_id or not re.fullmatch(r'tt\d{7,10}', str(imdb_id).lower()):
         return None
     imdb_clean = str(imdb_id).lower()
+
+    # 1. Primary: OpenSubtitles public REST -> dl.opensubtitles.org (.gz SRT)
+    try:
+        res = _fetch_opensubtitles_rest(
+            imdb_clean, media_type=media_type, season=season, episode=episode,
+            language=language, runtime_seconds=runtime_seconds,
+        )
+        if res:
+            return res
+    except Exception:
+        pass
+
+    # 2. Secondary fallback: Stremio OpenSubtitles v3 addon catalog
     if media_type == 'episode':
         if season is None or episode is None:
             return None
@@ -369,10 +468,9 @@ def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None
     if not candidates:
         return None
 
-    # Prefer well-formed direct downloads with standard FPS
     def _rank(item):
         url = str(item.get('url') or '')
-        fps = str(item.get('fps') or '')
+        fps = str(item.get('fps') or item.get('fpsMilli') or '')
         return (
             0 if 'dl.opensubtitles.org' in url else 1,
             0 if '23.976' in fps or '23.98' in fps or '24' in fps else 1,
@@ -387,9 +485,9 @@ def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None
                 return {
                     'text': text,
                     'url': sub_url,
-                    'filename': str(item.get('id') or 'public.srt'),
+                    'filename': str(item.get('subtitleFileName') or item.get('id') or 'public.srt'),
                     'language': (language or 'en').lower()[:2],
-                    'fps': item.get('fps'),
+                    'fps': item.get('fps') or item.get('fpsMilli'),
                 }
         except Exception:
             continue
@@ -487,13 +585,23 @@ def gather_evidence(
     if fetch_subtitles and not subtitle_records and media.get('imdb'):
         try:
             sub_fn = subtitle_fetcher or fetch_public_subtitle
-            sub = sub_fn(
-                media['imdb'],
-                media_type=media.get('type') or 'movie',
-                season=media.get('seasonNumber'),
-                episode=media.get('episodeNumber'),
-                language=media.get('language') or 'en',
-            )
+            if subtitle_fetcher is None:
+                sub = sub_fn(
+                    media['imdb'],
+                    media_type=media.get('type') or 'movie',
+                    season=media.get('seasonNumber'),
+                    episode=media.get('episodeNumber'),
+                    language=media.get('language') or 'en',
+                    runtime_seconds=media.get('runtimeSeconds'),
+                )
+            else:
+                sub = sub_fn(
+                    media['imdb'],
+                    media_type=media.get('type') or 'movie',
+                    season=media.get('seasonNumber'),
+                    episode=media.get('episodeNumber'),
+                    language=media.get('language') or 'en',
+                )
             if sub and sub.get('text'):
                 sid = _add_source(
                     'time_aligned_captions',

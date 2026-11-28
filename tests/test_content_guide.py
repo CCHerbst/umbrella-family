@@ -3,6 +3,7 @@ Hybrid Language Detection & Classification, TypeSafe AI Jev Decisions,
 TMDB/IMDb Resolution, Human Revisions, Safe Kodi Export Gate, and UI Theme.
 """
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -22,6 +23,7 @@ import app as studio_app
 import evidence
 import guide_schema
 import language_detector
+import store
 from resources.lib.modules import family_filters as f
 import test_family_filters as integration
 
@@ -573,6 +575,127 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         review_text = self.control.dialog.textviewer.call_args[0][1]
         self.assertIn('SKIP 01:31:40 - 01:33:30 (5500.000 - 5610.000 seconds)', review_text)
         self.assertIn('Jack sketches Rose on sofa', review_text)
+
+
+class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
+    def test_search_parental_guides_omits_response_format_and_falls_back_to_online_and_prose(self):
+        calls = []
+
+        def fake_post(endpoint, payload, timeout=None):
+            calls.append(dict(payload))
+            if payload['model'] == 'perplexity/sonar':
+                # Simulate Perplexity returning HTTP 400 or downtime -> must NOT have sent response_format!
+                self.assertNotIn('response_format', payload)
+                raise ai_pipeline.ProviderError('provider_error', 'OpenRouter HTTP 400: provider error')
+            # Secondary :online model returns prose + citations (no JSON) -> still captured cleanly!
+            self.assertEqual(payload['model'], 'google/gemini-2.5-flash:online')
+            self.assertNotIn('response_format', payload)
+            return {
+                'choices': [{'message': {'content': (
+                    'Titanic (1997) is rated PG-13. IMDb Parents Guide notes artistic nudity during the '
+                    'sketching scene, implied intimacy inside the car, intense disaster peril during the '
+                    'ship sinking, brief gun violence, and repeated mild to moderate profanity.'
+                )}}],
+                'citations': ['https://www.imdb.com/title/tt0120338/parentalguide'],
+                'usage': {'prompt_tokens': 120, 'completion_tokens': 90},
+            }
+
+        provider = ai_pipeline.OpenRouterProvider(api_key='sk-or-test', model='google/gemini-2.5-flash')
+        provider._post = fake_post
+        sources = provider.search_parental_guides({
+            'type': 'movie', 'title': 'Titanic', 'releaseYear': 1997, 'imdb': 'tt0120338',
+        })
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(sources), 1)
+        self.assertEqual(sources[0]['url'], 'https://www.imdb.com/title/tt0120338/parentalguide')
+        self.assertIn('sketching scene', sources[0]['text'])
+
+    def test_jev_circuit_breaker_trips_quickly_and_stage_f_falls_back_to_llm(self):
+        jev_calls = {'n': 0}
+
+        def failing_jev(payload):
+            jev_calls['n'] += 1
+            raise ai_pipeline.ProviderError('provider_error', 'Jev Decisions HTTP 404')
+
+        jev = ai_pipeline.JevDecisionProvider(api_key='sk-or-test', post_fn=failing_jev)
+        cands = [
+            {'cueText': 'Damn it!', 'contextWindow': 'Damn it!', 'proposedSubtype': 'profanity', 'proposedIntensity': 'low'}
+            for _ in range(10)
+        ]
+        verdicts = jev.classify_language_candidates(cands)
+        self.assertEqual(len(verdicts), 10)
+        # Must stop after 2 consecutive failures instead of hammering all 10!
+        self.assertEqual(jev_calls['n'], 2)
+        self.assertTrue(jev._tripped)
+
+        # Now confirm Stage F falls back to LLM second-pass reviewer when Jev is tripped!
+        llm = FakeLLMProvider([
+            {
+                'events': [{
+                    'startSeconds': 5400, 'endSeconds': 5520, 'timingStatus': 'approximate',
+                    'timingUncertaintySeconds': 30, 'situation': 'Artistic drawing scene',
+                    'categories': [{'category': 'nudity', 'intensity': 'high'}],
+                    'primaryCategory': 'nudity', 'reason': 'Visible upper-body nudity.',
+                    'evidenceIds': ['src_01'], 'contentConfidence': 'high', 'editionMatch': 'probable',
+                }],
+                'limitations': [],
+            },
+            {'verdicts': [{'id': 'scene_001', 'decision': 'keep'}], 'omittedCategories': []},
+        ])
+        res = ai_pipeline.generate_content_guide(
+            {
+                'mediaType': 'movie', 'title': 'Titanic', 'releaseYear': 1997, 'mediaId': 'tt0120338',
+                'useJev': True, 'useWebSearch': False, 'fetchSubtitles': False,
+                'evidenceAssets': [{'kind': 'guide', 'title': 'Advisory', 'text': 'Sketching scene around 01:30:00.'}],
+            },
+            llm_provider=llm,
+            jev_provider=jev,
+            fetcher_tmdb=lambda **kw: None,
+        )
+        self.assertEqual(res['status'], 'ready')
+        self.assertTrue(res['guide']['telemetry']['reviewer'].startswith('llm:'))
+
+    def test_subtitle_ad_lines_skipped_for_anchor_and_scene_map(self):
+        srt = (
+            '1\n00:01:05,000 --> 00:01:10,000\nDo you want subtitles for any video? -=[ ai.OpenSubtitles.com ]=-\n\n'
+            '2\n00:01:56,324 --> 00:01:58,659\n13 meters. You should see it right ahead.\n'
+        )
+        cues = language_detector.parse_subtitle_cues(srt)['cues']
+        anchor = language_detector.pick_dialogue_reference_anchor(cues)
+        self.assertIsNotNone(anchor)
+        self.assertNotIn('OpenSubtitles', anchor['description'])
+        self.assertIn('13 meters', anchor['description'])
+        dmap = language_detector.build_dialogue_scene_map(cues)
+        self.assertNotIn('OpenSubtitles', dmap)
+        self.assertIn('13 meters', dmap)
+
+    def test_empty_insufficient_cached_guide_is_not_served_as_cache_hit(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        st = store.FilterStore(os.path.join(tmp.name, 'cache_test.db'))
+        ckey = ai_pipeline.build_cache_key({
+            'imdb': 'tt0120338', 'type': 'movie', 'edition': None, 'language': 'en',
+        }, 'en')
+        empty_guide = guide_schema.validate_content_guide({
+            'id': 'gd_empty001',
+            'media': {'id': 'tt0120338', 'imdb': 'tt0120338', 'type': 'movie', 'title': 'Titanic', 'releaseYear': 1997},
+            'coverage': 'insufficient', 'dialogueCoverage': 'unavailable',
+            'rows': [], 'sources': [], 'limitations': ['No sources.'],
+        })
+        st.save_guide(ckey, empty_guide)
+        jm = ai_pipeline.GuideJobManager(st, max_workers=1)
+        self.addCleanup(jm.shutdown)
+        out = jm.submit(
+            {'mediaType': 'movie', 'title': 'Titanic', 'mediaId': 'tt0120338', 'fetchSubtitles': False, 'useWebSearch': False},
+            llm_provider=FakeLLMProvider([{'events': [], 'limitations': []}]),
+        )
+        self.assertFalse(out['cached'])
+        # Wait briefly for worker thread to finish cleanly before temp dir cleanup
+        for _ in range(40):
+            j = st.get_job(out['job']['id'])
+            if j and j['status'] in ('ready', 'partial', 'failed', 'cancelled'):
+                break
+            time.sleep(0.02)
 
 
 if __name__ == '__main__':

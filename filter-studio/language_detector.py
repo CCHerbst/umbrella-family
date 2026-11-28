@@ -479,17 +479,25 @@ def detect_language_events(
     }
 
 
-def build_dialogue_scene_map(cues, max_samples=65):
+_SUBTITLE_AD_RE = re.compile(
+    r'(opensubtitles|subscene|yify|addic7ed|podnapisi|subtitles\s+by|synced\s+(?:and\s+corrected\s+)?by|'
+    r'advertise\s+your\s+product|www\.|\.com\b|\.org\b|\.net\b)',
+    re.IGNORECASE,
+)
+
+
+def build_dialogue_scene_map(cues, max_samples=110):
     """Build a compact, time-coded dialogue outline from SRT cues so the LLM can
     anchor visual/thematic scenes to the real clock without exceeding context budgets.
     """
-    if not cues:
+    clean_cues = [c for c in (cues or []) if not _SUBTITLE_AD_RE.search(c.get('text', ''))]
+    if not clean_cues:
         return ''
-    total = len(cues)
+    total = len(clean_cues)
     step = max(1, total // max_samples)
     lines = []
     for idx in range(0, total, step):
-        c = cues[idx]
+        c = clean_cues[idx]
         s = int(c['startSeconds'])
         h, rem = divmod(s, 3600)
         m, sec = divmod(rem, 60)
@@ -498,7 +506,7 @@ def build_dialogue_scene_map(cues, max_samples=65):
         if len(lines) >= max_samples:
             break
     # Always include the last cue so total timeline clock is visible
-    last = cues[-1]
+    last = clean_cues[-1]
     ls = int(last['startSeconds'])
     h, rem = divmod(ls, 3600)
     m, sec = divmod(rem, 60)
@@ -512,7 +520,7 @@ def pick_dialogue_reference_anchor(cues):
     """Pick an early, distinctive dialogue line (between 60s and 600s) as a Kodi calibration landmark."""
     for c in cues or []:
         if 60 <= c['startSeconds'] <= 600 and 18 <= len(c['text']) <= 95:
-            if not re.search(r'^\s*[\[(♪]', c['text']):
+            if not re.search(r'^\s*[\[(♪]', c['text']) and not _SUBTITLE_AD_RE.search(c['text']):
                 quote = sanitize_clinical_text(c['text'], 110)
                 return {
                     'seconds': int(c['startSeconds']),
