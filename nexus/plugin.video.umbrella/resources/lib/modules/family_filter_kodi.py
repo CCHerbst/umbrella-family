@@ -114,7 +114,7 @@ def align_reference(reference):
     return alignment_offset(reference['time'], actual, second_reference, second_actual)
 
 
-def provider_choices(player, clean_state, video_state):
+def provider_choices(player, clean_state, video_state, audit=False):
     """Show known results and make incomplete lookups explicit."""
     choices = [('import', 'Import an EDL, VideoSkip or MCF file'),
                ('subtitles', 'Silence words using SRT / WebVTT subtitles')]
@@ -129,6 +129,8 @@ def provider_choices(player, clean_state, video_state):
     elif video_state != 'missing':
         choices.append(('videoskip_online', 'VideoSkip - availability unknown; search or retry'))
     choices.append(('edit_words', 'Edit words and phrases to silence'))
+    if not audit:
+        choices.append(('unfiltered', 'Play without filters (this playback only - UNFILTERED)'))
     return choices
 
 
@@ -219,7 +221,7 @@ def prepare(player, url):
         raise FilterError('This beta supports HTTP(S) streams only; local/native EDL playback is not supported here')
     control.homeWindow.clearProperty('umbrella.window_keep_alive')
     control.hide()
-    choices = provider_choices(player, *cached_provider_states(player))
+    choices = provider_choices(player, *cached_provider_states(player), audit=bool(audit))
     preferred = {'1': 'cleanstream', '2': 'videoskip', '3': 'import', '4': 'subtitles', '5': 'videoskip_online'}.get(control.setting('family.preferred'))
     if preferred:
         if preferred not in [key for key, _ in choices]:
@@ -231,9 +233,19 @@ def prepare(player, url):
             if not isinstance(selected, int) or selected < 0 or selected >= len(choices):
                 raise FilterError('Filtering cancelled; playback was not started')
             provider = choices[selected][0]
-            if provider != 'edit_words':
-                break
-            edit_subtitle_words()
+            if provider == 'edit_words':
+                edit_subtitle_words()
+                continue
+            if provider == 'unfiltered':
+                if control.dialog.yesno(HEADING,
+                        'Play %s WITHOUT family filters? Original scenes, words, and subtitles will play UNFILTERED.\n'
+                        'This applies to this playback only; Family Filters stays enabled for future playbacks.' % player.name,
+                        nolabel='Back to options', yeslabel='Play unfiltered'):
+                    control.notification(title='Family Filters',
+                        message='Playing this title UNFILTERED (filters remain enabled for next time)')
+                    return None
+                continue
+            break
     choice = 1 if provider == 'subtitles' else 0
     if provider in ('import', 'videoskip'):
         filename = control.dialog.browseSingle(1, 'Choose a filter for ' + player.name, 'files',

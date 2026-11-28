@@ -29,13 +29,13 @@
             <texture border="0" colordiffuse="FFF5C469">common/umbwhite.png</texture>
         </control>
         <control type="label">
-            <left>134</left><top>44</top><width>1360</width><height>46</height>
+            <left>134</left><top>44</top><width>1320</width><height>46</height>
             <font>font13</font><textcolor>FFF5C469</textcolor><aligny>center</aligny><scroll>true</scroll>
             <label>[B]$INFO[Window().Property(family.audit.heading)][/B]</label>
         </control>
         <control type="label">
-            <left>1510</left><top>44</top><width>282</width><height>46</height>
-            <font>font12</font><textcolor>FFCBD5E1</textcolor><align>right</align><aligny>center</aligny>
+            <left>1470</left><top>44</top><width>322</width><height>46</height>
+            <font>font13</font><textcolor>FFF8FAFC</textcolor><align>right</align><aligny>center</aligny>
             <label>$INFO[Player.Time] / $INFO[Player.Duration]</label>
         </control>
         <!-- Active marker prediction banner -->
@@ -149,24 +149,24 @@
         </control>
         <!-- Primary bottom audit dock -->
         <control type="image">
-            <left>72</left><top>828</top><width>1776</width><height>238</height>
+            <left>72</left><top>824</top><width>1776</width><height>244</height>
             <texture border="24" colordiffuse="AA000000">common/shadow-24.png</texture>
         </control>
         <control type="image">
-            <left>95</left><top>847</top><width>1730</width><height>200</height>
+            <left>95</left><top>843</top><width>1730</width><height>206</height>
             <texture border="16" colordiffuse="2BFFFFFF">common/umbdialog.png</texture>
         </control>
         <control type="image">
-            <left>96</left><top>848</top><width>1728</width><height>198</height>
+            <left>96</left><top>844</top><width>1728</width><height>204</height>
             <texture border="16" colordiffuse="F00D1520">common/umbdialog.png</texture>
         </control>
         <control type="label">
-            <left>128</left><top>862</top><width>1664</width><height>24</height>
-            <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
+            <left>128</left><top>858</top><width>1664</width><height>26</height>
+            <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny>
             <label>[COLOR FFF5C469][B]PARENT REVIEW[/B][/COLOR]  ·  Select a control  ·  Back stops playback</label>
         </control>
         <control type="progress">
-            <left>128</left><top>894</top><width>1664</width><height>4</height>
+            <left>128</left><top>892</top><width>1664</width><height>4</height>
             <info>Player.Progress</info>
             <texturebg border="2" colordiffuse="22FFFFFF">common/umbprogresswhitesmall.png</texturebg>
             <lefttexture colordiffuse="00000000">common/umbwhite.png</lefttexture>
@@ -176,65 +176,65 @@
         </control>
         <!-- Row 1: Audit navigation -->
         <control type="button" id="100">
-            <left>128</left><top>910</top><width>404</width><height>54</height>
-            <font>font12</font><label>Next marked scene</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-            <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <left>128</left><top>908</top><width>404</width><height>54</height>
+            <font>font13</font><label>Next marked scene</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFF8FAFC</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
             <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
             <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
             <onleft>103</onleft><onright>101</onright><onup>107</onup><ondown>104</ondown>
         </control>
         <control type="button" id="101">
-            <left>548</left><top>910</top><width>404</width><height>54</height>
-            <font>font12</font><label>Previous scene</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-            <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <left>548</left><top>908</top><width>404</width><height>54</height>
+            <font>font13</font><label>Previous scene</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFF8FAFC</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
             <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
             <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
             <onleft>100</onleft><onright>102</onright><onup>108</onup><ondown>113</ondown>
         </control>
         <control type="button" id="102">
-            <left>968</left><top>910</top><width>404</width><height>54</height>
-            <font>font12</font><label>Switch audit view</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-            <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <left>968</left><top>908</top><width>404</width><height>54</height>
+            <font>font13</font><label>Switch audit view</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFF8FAFC</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
             <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
             <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
             <onleft>101</onleft><onright>103</onright><onup>110</onup><ondown>112</ondown>
         </control>
         <control type="button" id="103">
-            <left>1388</left><top>910</top><width>404</width><height>54</height>
-            <font>font12</font><label>Play / pause</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-            <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <left>1388</left><top>908</top><width>404</width><height>54</height>
+            <font>font13</font><label>Play / pause</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFF8FAFC</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
             <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
             <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
             <onleft>102</onleft><onright>100</onright><onup>106</onup><ondown>105</ondown>
         </control>
         <!-- Row 2: Inspection, timing drawer, switch back to filtered mode, and stop -->
         <control type="button" id="104">
-            <left>128</left><top>976</top><width>404</width><height>52</height>
-            <font>font12</font><label>Details</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-            <textcolor>FFCBD5E1</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <left>128</left><top>974</top><width>404</width><height>54</height>
+            <font>font13</font><label>Details</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFE2E8F0</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
             <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
             <texturenofocus border="16" colordiffuse="0DFFFFFF">common/umbdialog.png</texturenofocus>
             <onleft>105</onleft><onright>113</onright><onup>100</onup><ondown>100</ondown>
         </control>
         <control type="button" id="113">
-            <left>548</left><top>976</top><width>404</width><height>52</height>
-            <font>font12</font><label>Timing tools</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-            <textcolor>FFCBD5E1</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <left>548</left><top>974</top><width>404</width><height>54</height>
+            <font>font13</font><label>Timing tools</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFE2E8F0</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
             <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
             <texturenofocus border="16" colordiffuse="0DFFFFFF">common/umbdialog.png</texturenofocus>
             <onleft>104</onleft><onright>112</onright><onup>101</onup><ondown>101</ondown>
         </control>
         <control type="button" id="112">
-            <left>968</left><top>976</top><width>404</width><height>52</height>
-            <font>font12</font><label>Enable reviewed filters</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <left>968</left><top>974</top><width>404</width><height>54</height>
+            <font>font13</font><label>Enable reviewed filters</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
             <textcolor>FF5EEAD4</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
             <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
             <texturenofocus border="16" colordiffuse="1F5EEAD4">common/umbdialog.png</texturenofocus>
             <onleft>113</onleft><onright>105</onright><onup>102</onup><ondown>102</ondown>
         </control>
         <control type="button" id="105">
-            <left>1388</left><top>976</top><width>404</width><height>52</height>
-            <font>font12</font><label>Stop audit</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <left>1388</left><top>974</top><width>404</width><height>54</height>
+            <font>font13</font><label>Stop audit</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
             <textcolor>FFFCA5A5</textcolor><focusedcolor>FF180B0B</focusedcolor><disabledcolor>FF475569</disabledcolor>
             <texturefocus border="16" colordiffuse="FFF87171">common/umbdialog.png</texturefocus>
             <texturenofocus border="16" colordiffuse="18F87171">common/umbdialog.png</texturenofocus>

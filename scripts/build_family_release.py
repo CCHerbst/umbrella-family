@@ -113,12 +113,11 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: refreshed frosted-glass playback, Parent Audit, reference-landmark, and source-availability UI '
-        'with playback progress bars, live clocks, dynamic ON/UNFILTERED status badges, fixed Parent Audit D-pad navigation, '
-        'and fixed reference-preview, OpenSubtitles version, and cached-settings runtime issues. '
-        'Retains the optional Estuary Family skin (umbrella icon beside Info during reviewed playback), subtitle word review, '
-        'and guarded live mode switching between filtered playback, unfiltered playback, and Parent Audit. '
-        'Category/timing changes still require restarting through review. '
+        'Beta %s: added an opt-in "Play without filters (this playback only - UNFILTERED)" choice with explicit '
+        'confirmation to the startup filter menu (keeping Family Filters enabled for future playbacks), upgraded '
+        'Estuary Family skin (4.0.2) to crisp Inter typography without synthetic lighten thinning, and improved '
+        'overlay font legibility (font13 controls). Retains the refreshed frosted-glass UI, progress bars, '
+        'guarded live mode switching, Parent Audit D-pad navigation, subtitle word review, and runtime fixes. '
         'Timing/coverage remain unverified; Fire TV device and credentialed subtitle-download testing remain required. '
         'Adult-only testing required. Repository updates preserve the separate Umbrella Family profile.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)

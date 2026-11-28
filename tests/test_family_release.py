@@ -43,9 +43,11 @@ class FamilyReleaseTests(unittest.TestCase):
         self.assertEqual({a.get('id') for a in index}, {release.ADDON_ID, release.REPO_ID, 'skin.estuary.family'})
         self.assertEqual(self.files['omega/addons.xml.md5'].decode(),
                          hashlib.md5(self.files['omega/addons.xml']).hexdigest())
-        skin = zipfile.ZipFile(io.BytesIO(self.files['omega/skin.estuary.family/skin.estuary.family-4.0.1.zip']))
+        skin = zipfile.ZipFile(io.BytesIO(self.files['omega/skin.estuary.family/skin.estuary.family-4.0.2.zip']))
         self.assertIsNone(skin.testzip())
         self.assertIn(b'controls_request', skin.read('skin.estuary.family/xml/VideoOSD.xml'))
+        self.assertIn('skin.estuary.family/fonts/Inter-Medium.ttf', skin.namelist())
+        self.assertIn(b'Inter-Medium.ttf', skin.read('skin.estuary.family/xml/Font.xml'))
         directory = index.find("addon[@id='%s']/extension/dir" % release.REPO_ID)
         self.assertEqual(directory.get('minversion'), '21.0.0')
         self.assertEqual(directory.get('maxversion'), '21.99.99')

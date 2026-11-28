@@ -169,6 +169,11 @@ Validation uses synthetic provider responses and mocked Kodi UI. A real account/
 key integration test, provider quota/error behavior, and FireStick remote/device
 validation are still required before publishing this feature. Beta 10 stays unchanged.
 
+### One-time unfiltered startup & cleaner Inter typography (beta 17)
+
+- **Play without filters (this playback only):** when starting a movie or episode with Family Filters enabled (with preferred provider set to **Ask**), adults can choose **Play without filters (this playback only - UNFILTERED)** and confirm to skip filtering for that single playback without turning off Family Filters globally. Cancelling the menu still aborts playback, and the option is omitted when **Parent Audit** was explicitly armed.
+- **Cleaner, clearer typography:** `skin.estuary.family` (`4.0.2`) upgrades its default fontset to crisp static **Inter** weights (`Inter-Regular`, `Inter-Medium`, `Inter-SemiBold`, `Inter-Light`, SIL OFL 1.1) and removes Estuary's thin `<style>lighten</style>` erosion while keeping `NotoSans` and `Arial` fontsets selectable. Family overlay buttons and status clocks also step up to `font13` with brighter text contrast for living-room TV legibility.
+
 ### Frosted-glass UI refresh, runtime fixes & full reconciliation (beta 16)
 
 Beta 16 reconciles the Beta 13–15 live mode-switching and optional **Estuary Family** skin (`skin.estuary.family` 4.0.1) features directly into this source tree alongside a complete visual refresh and runtime hardening pass:

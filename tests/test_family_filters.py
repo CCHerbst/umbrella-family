@@ -719,6 +719,25 @@ class KodiIntegration(unittest.TestCase):
         choices = dict(self.kodi.provider_choices(self.player, 'unavailable', 'unchecked'))
         self.assertIn('availability unknown', choices['cleanstream'])
         self.assertIn('availability unknown', choices['videoskip_online'])
+        self.assertIn('unfiltered', choices)
+        audit_choices = dict(self.kodi.provider_choices(self.player, 'available', 'available', audit=True))
+        self.assertNotIn('unfiltered', audit_choices)
+
+    def test_startup_unfiltered_option_requires_confirmation_and_keeps_setting(self):
+        choices = self.kodi.provider_choices(self.player, 'unknown', 'unknown')
+        unfiltered_idx = [k for k, _ in choices].index('unfiltered')
+        # Declining confirmation returns to menu; cancelling still blocks playback.
+        self.control.dialog.select.side_effect = [unfiltered_idx, -1]
+        self.control.dialog.yesno.return_value = False
+        with self.assertRaisesRegex(f.FilterError, 'cancelled'):
+            self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.control.dialog.yesno.assert_called_once()
+        # Confirming plays unfiltered for this playback only without disabling global setting.
+        self.control.dialog.select.side_effect = [unfiltered_idx]
+        self.control.dialog.yesno.return_value = True
+        self.assertIsNone(self.kodi.prepare(self.player, 'https://example.com/movie.mkv'))
+        self.control.setSetting.assert_not_called()
+        self.control.notification.assert_called()
 
     def test_edit_words_saves_valid_input_and_ignores_cancel_or_invalid(self):
         self.properties['umbrella_settings'] = json.dumps({'family.words': 'old'})

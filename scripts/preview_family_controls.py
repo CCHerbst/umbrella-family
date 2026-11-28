@@ -12,7 +12,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIN = ROOT / 'omega/plugin.video.umbrella/resources/skins/Default'
-FONT = ROOT / 'omega/skin.umbrestuary/fonts/NotoSans-Regular.ttf'
+FONT = ROOT / 'skin.estuary.family/fonts/Inter-Medium.ttf'
+FONT_BOLD = ROOT / 'skin.estuary.family/fonts/Inter-SemiBold.ttf'
 
 
 def rgba(value):
@@ -54,7 +55,7 @@ def render(filename, output, expanded=False, font_path=FONT):
         '$INFO[Window().Property(family.playback.status)]': '12 skip / 8 mute intervals  ·  No selected interval here',
         '$INFO[Window().Property(family.playback.toggle)]': 'Disable filters',
         '$INFO[VideoPlayer.Title,,  ·  ]Timing / coverage unverified': 'Glass Onion (2022)  ·  Timing / coverage unverified',
-        '[B]$INFO[Player.Time][/B]  [COLOR FF64748B]/  $INFO[Player.Duration][/COLOR]': '00:42:16  /  02:19:08',
+        '[B]$INFO[Player.Time][/B]  [COLOR FF94A3B8]/  $INFO[Player.Duration][/COLOR]': '00:42:16  /  02:19:08',
         '$INFO[Player.Time] / $INFO[Player.Duration]': '00:42:16 / 02:19:08',
         '[B]$INFO[Window().Property(family.audit.heading)][/B]': 'PARENT AUDIT - UNFILTERED | All marked content | Timing / coverage unverified',
         '$INFO[Window().Property(family.audit.text)]': 'Current settings: would MUTE audio and hide subtitles; picture plays\nlanguage / high | MUTE (selected) | Strong language',
@@ -95,9 +96,11 @@ def render(filename, output, expanded=False, font_path=FONT):
             text = node.findtext('label', '')
             if not text:
                 continue
+            is_bold = '[B]' in text
             text = strip_kodi_markup(values.get(text, text))
-            size = 25 if node.findtext('font') == 'font12' else 30
-            font = ImageFont.truetype(str(font_path), size)
+            size = 26 if node.findtext('font') == 'font12' else 30
+            chosen_font = FONT_BOLD if is_bold and font_path == FONT and FONT_BOLD.is_file() else font_path
+            font = ImageFont.truetype(str(chosen_font), size)
             color = rgba(node.findtext('focusedcolor' if focused else 'textcolor', 'FFFFFFFF'))
             lines = []
             for raw_line in text.splitlines():
