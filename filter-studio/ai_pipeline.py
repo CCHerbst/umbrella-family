@@ -221,13 +221,15 @@ class OpenRouterProvider:
                 urls.append(u)
         return urls
 
-    def _chat_completion(self, messages, model=None, json_schema=None, use_response_format=True, timeout=None):
+    def _chat_completion(self, messages, model=None, json_schema=None, use_response_format=True, timeout=None, extra_body=None):
         chosen_model = model or self.model
         payload = {
             'model': chosen_model,
             'temperature': 0.1,
             'messages': messages,
         }
+        if isinstance(extra_body, dict):
+            payload.update(extra_body)
         if use_response_format:
             if json_schema:
                 payload['response_format'] = {'type': 'json_schema', 'json_schema': json_schema}
@@ -291,7 +293,8 @@ class OpenRouterProvider:
         raise last_err or ProviderError('provider_error', 'Unknown OpenRouter failure')
 
     def search_parental_guides(self, media):
-        """Stage B web search adapter using Perplexity Sonar (without response_format)
+        """Stage B web search adapter using parallel focused Perplexity Sonar queries
+        (full parental guide breakdown + dedicated Sex/Nudity/Depicted-Nudity deep dive)
         with automatic fallback to OpenRouter's built-in `:online` web search plugin.
         """
         if not self.is_configured():
@@ -302,91 +305,140 @@ class OpenRouterProvider:
             if media.get('episodeTitle'):
                 ep_part += ' "%s"' % media['episodeTitle']
         edition_part = (' (%s)' % media['edition']) if media.get('edition') else ''
-        query = (
+        title_desc = '%s "%s" (%s)%s%s (IMDb: %s)' % (
+            media.get('type', 'movie'), media.get('title', ''), media.get('releaseYear') or 'year unknown',
+            edition_part, ep_part, media.get('imdb') or 'unknown',
+        )
+
+        general_query = (
             'Search published parental content guides and scene-by-scene advisories (Kids-In-Mind, IMDb Parents Guide, '
-            'Common Sense Media, DoesTheDogDie, Parent Previews, BBFC, VidAngel/VideoSkip guides) specifically for %s '
-            '"%s" (%s)%s%s (IMDb: %s).\n'
+            'Common Sense Media, DoesTheDogDie, Parent Previews, BBFC, VidAngel/VideoSkip guides) specifically for %s.\n'
             'CRITICAL: Do NOT just give a 1-sentence MPAA rating summary. List EVERY SPECIFIC CONCERNING SCENE '
             'individually in chronological order — naming the characters, location, what happens visually, and the '
             'surrounding plot beat or dialogue context so each scene can be matched against a time-aligned transcript. '
             'Cover Sex & Nudity (every live-action nude/intimate scene AND every depicted nude drawing, sketch, '
             'sketchbook, photograph, TV screen display, or painting showing topless/nude figures separately), '
-            'Violence & Gore (shootings, fights, injuries), '
-            'Peril & Frightening Scenes, Death & Suicide/Self-Harm, Abuse/Intimidation, Disturbing Imagery, and '
-            'Substance Use (drinking/smoking/drugs). Include explicit timestamps ONLY if a published source lists them. '
-            'Do NOT mix in scenes from other episodes or remakes.\n'
+            'Violence & Gore (shootings, fights, injuries), Peril & Frightening Scenes, Death & Suicide/Self-Harm, '
+            'Abuse/Intimidation, Disturbing Imagery, and Substance Use (drinking/smoking/drugs). Include explicit '
+            'timestamps ONLY if a published source lists them. Do NOT mix in scenes from other episodes or remakes.\n'
             'Return ONLY a valid JSON object (no markdown fences) with this exact structure: '
             '{"sources":[{"title":"...","url":"https://...","sourceClass":"published_timestamped_guide|official_advisory_or_review","editionMatch":"probable|unknown","text":"detailed scene-by-scene factual breakdown of every specific concerning scene cited by this source"}]}'
-            % (media.get('type', 'movie'), media.get('title', ''), media.get('releaseYear') or 'year unknown',
-               edition_part, ep_part, media.get('imdb') or 'unknown')
+            % title_desc
         )
-        messages = [
-            {
-                'role': 'system',
-                'content': (
-                    'You are a thorough parental guide researcher. Retrieve specific scene-by-scene details from '
-                    'published parental advisories (Kids-In-Mind, IMDb Parents Guide, Common Sense Media, Parent Previews, '
-                    'DoesTheDogDie) with real source URLs. Name concrete individual scenes rather than vague rating summaries. '
-                    'Never invent URLs or timestamps not present in retrieved sources. Output valid JSON only.'
-                ),
-            },
-            {'role': 'user', 'content': query},
-        ]
+        nudity_query = (
+            'Search specifically the Sex & Nudity sections of Kids-In-Mind, IMDb Parents Guide, Common Sense Media, '
+            'Parent Previews, and Doesthedogdie for %s.\n'
+            'List EVERY SINGLE occurrence of nudity, partial nudity, toplessness, sexual content, or depicted nudity '
+            'in chronological order from the opening scene to the credits — including ALL non-live depictions shown on screen '
+            '(such as nude/topless drawings, sketches, sketchbooks, photographs, paintings, TV/news broadcasts, or artwork '
+            'showing bare breasts or anatomy), AND list EVERY repeated appearance of a nude drawing/photo separately with '
+            'its exact story beat, characters present, and what is said right around it so it can be matched to dialogue timestamps.\n'
+            'Return ONLY a valid JSON object (no markdown fences) with this exact structure: '
+            '{"sources":[{"title":"...","url":"https://...","sourceClass":"published_timestamped_guide|official_advisory_or_review","editionMatch":"probable|unknown","text":"complete chronological list of every sex, nudity, and depicted-nudity (drawings/sketches/photos/TV) moment from this source"}]}'
+            % title_desc
+        )
+        sys_msg = (
+            'You are a thorough parental guide researcher. Retrieve specific scene-by-scene details from '
+            'published parental advisories (Kids-In-Mind, IMDb Parents Guide, Common Sense Media, Parent Previews, '
+            'DoesTheDogDie) with real source URLs. Name every concrete individual scene — including depicted nudity '
+            'in drawings, sketches, photos, or TV broadcasts — rather than vague rating summaries. '
+            'Never invent URLs or timestamps not present in retrieved sources. Output valid JSON only.'
+        )
 
-        # Try configured search model (e.g. perplexity/sonar) first, then OpenRouter :online fallback
         online_fallback = self.model if self.model.endswith(':online') else (self.model + ':online')
         search_models = [self.search_model]
         if online_fallback not in search_models:
             search_models.append(online_fallback)
 
-        content = ''
-        citations = []
-        last_err = None
-        for smodel in search_models:
-            try:
-                content, citations = self._chat_completion(
-                    messages, model=smodel, use_response_format=False, timeout=38.0,
-                )
+        def _run_search(query_text, fallback_title):
+            messages = [
+                {'role': 'system', 'content': sys_msg},
+                {'role': 'user', 'content': query_text},
+            ]
+            content = ''
+            citations = []
+            last_err = None
+            for smodel in search_models:
+                extra = {'web_search_options': {'search_context_size': 'high'}} if 'sonar' in smodel.lower() else None
+                for use_extra in ([extra, None] if extra else [None]):
+                    try:
+                        content, citations = self._chat_completion(
+                            messages, model=smodel, use_response_format=False, timeout=38.0, extra_body=use_extra,
+                        )
+                        if content and content.strip():
+                            break
+                    except ProviderError as err:
+                        last_err = err
+                        if err.code in ('auth_error', 'budget_exceeded'):
+                            raise
+                        if use_extra is not None and 'HTTP 400' in str(err):
+                            continue
+                        break
                 if content and content.strip():
                     break
-            except ProviderError as err:
-                last_err = err
-                if err.code in ('auth_error', 'budget_exceeded'):
-                    raise
-                continue
 
-        if not content or not content.strip():
-            if last_err:
-                raise last_err
-            return []
+            if not content or not content.strip():
+                if last_err:
+                    raise last_err
+                return []
 
-        out = []
-        try:
-            parsed = _extract_json_block(content)
-            for idx, item in enumerate((parsed.get('sources') or [])[:8]):
-                if isinstance(item, dict) and item.get('text'):
-                    url = item.get('url') or (citations[idx] if idx < len(citations) else None)
-                    out.append({
-                        'title': item.get('title') or 'Web Parental Guide',
-                        'url': url,
-                        'sourceClass': item.get('sourceClass') or 'official_advisory_or_review',
+            results = []
+            try:
+                parsed = _extract_json_block(content)
+                for idx, item in enumerate((parsed.get('sources') or [])[:8]):
+                    if isinstance(item, dict) and item.get('text'):
+                        url = item.get('url') or (citations[idx] if idx < len(citations) else None)
+                        results.append({
+                            'title': item.get('title') or fallback_title,
+                            'url': url,
+                            'sourceClass': item.get('sourceClass') or 'official_advisory_or_review',
+                            'sourceType': 'openrouter_web_search',
+                            'editionMatch': item.get('editionMatch') or 'unknown',
+                            'text': str(item.get('text'))[:6000],
+                        })
+            except ProviderError:
+                clean_prose = str(content).strip()[:6000]
+                if len(clean_prose) >= 60:
+                    results.append({
+                        'title': '%s (%s)' % (fallback_title, media.get('title', '')),
+                        'url': citations[0] if citations else None,
+                        'sourceClass': 'official_advisory_or_review',
                         'sourceType': 'openrouter_web_search',
-                        'editionMatch': item.get('editionMatch') or 'unknown',
-                        'text': str(item.get('text'))[:6000],
+                        'editionMatch': 'unknown',
+                        'text': clean_prose,
                     })
-        except ProviderError:
-            # Prose fallback: Perplexity sometimes returns factual prose + citations instead of strict JSON
-            clean_prose = str(content).strip()[:6000]
-            if len(clean_prose) >= 60:
-                out.append({
-                    'title': 'Web Parental Guide Research (%s)' % media.get('title', ''),
-                    'url': citations[0] if citations else None,
-                    'sourceClass': 'official_advisory_or_review',
-                    'sourceType': 'openrouter_web_search',
-                    'editionMatch': 'unknown',
-                    'text': clean_prose,
-                })
-        return out
+            return results
+
+        # Run general parental guide search & dedicated Sex/Nudity/Depicted-Nudity deep dive in parallel
+        out = []
+        errors = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_gen = pool.submit(_run_search, general_query, 'Web Parental Guide Research')
+            f_nud = pool.submit(_run_search, nudity_query, 'Sex & Nudity Scene Research')
+            for fut in (f_gen, f_nud):
+                try:
+                    out.extend(fut.result())
+                except ProviderError as err:
+                    if err.code in ('auth_error', 'budget_exceeded'):
+                        raise
+                    errors.append(err)
+
+        if not out and errors:
+            raise errors[0]
+
+        # Deduplicate by URL (merging complementary details from general + nudity deep-dive searches)
+        merged = []
+        by_key = {}
+        for item in out:
+            key = (item.get('url') or '').strip().lower() or ('title:' + (item.get('title') or '').strip().lower())
+            if key in by_key:
+                prev = by_key[key]
+                if item['text'] not in prev['text']:
+                    prev['text'] = (prev['text'] + '\n\n' + item['text'])[:8000]
+            else:
+                by_key[key] = dict(item)
+                merged.append(by_key[key])
+        return merged[:10]
 
 
 class JevDecisionProvider:
@@ -891,9 +943,10 @@ def generate_content_guide(
                 'locate its start and end window in the transcript, copy startSeconds and endSeconds from the matching transcript timestamps, '
                 'set timingStatus="approximate" with timingUncertaintySeconds (typically 20-45), and include BOTH the advisory source ID '
                 'and the subtitle source ID in evidenceIds. Be sure to include ALL depicted nudity shown on screen (drawings, sketches, '
-                'sketchbooks, photos, paintings, or TV displays showing bare breasts/nude figures) tagged with "nudity", and for any '
-                'continuous multi-minute nudity or intimate scene cover the ENTIRE start-to-finish window without leaving uncovered gaps '
-                'in the middle. Only leave timingStatus="unknown" if the scene truly has no recognizable anchor '
+                'sketchbooks, photos, paintings, or TV displays showing bare breasts/nude figures) tagged with "nudity", emitting a '
+                'SEPARATE timestamped event for EACH distinct appearance across the film (even when dialogue only says "this drawing" or '
+                '"the picture"), and for any continuous multi-minute nudity or intimate scene cover the ENTIRE start-to-finish window '
+                'without leaving uncovered gaps in the middle. Only leave timingStatus="unknown" if the scene truly has no recognizable anchor '
                 'in the transcript. Individual dialogue profanity/language occurrences are already handled by the dedicated language scanner; '
                 'only include language events here if a non-subtitle advisory highlights something absent from subtitles.'
             ),

@@ -230,48 +230,6 @@ class SanitizeSubtitlesTests(unittest.TestCase):
         backend2 = Mock(muted=Mock(return_value=False), subtitles=Mock(return_value=True))
         pf2 = f.PlaybackFilter({'skip': [], 'mute': [(10.0, 15.0)]}, backend2)
         pf2.tick(12.0, 100.0, 1.0)
-
-    def test_ensure_preferred_tracks_selects_english_audio_and_subtitles_and_preserves_sanitized_cc(self):
-        kodi = integration.kodi
-        rpc_props = {
-            'audiostreams': [
-                {'index': 0, 'language': 'rus', 'name': 'Russian DTS 5.1', 'isdefault': True, 'isoriginal': False},
-                {'index': 1, 'language': 'eng', 'name': 'English Director Commentary', 'isdefault': False, 'isoriginal': False},
-                {'index': 2, 'language': 'eng', 'name': 'English DTS-HD MA 5.1', 'isdefault': False, 'isoriginal': True},
-            ],
-            'currentaudiostream': {'index': 0, 'language': 'rus', 'name': 'Russian DTS 5.1'},
-            'subtitles': [
-                {'index': 0, 'language': 'rus', 'name': 'Russian', 'isdefault': True, 'isforced': False},
-                {'index': 1, 'language': 'eng', 'name': 'English Forced', 'isdefault': False, 'isforced': True},
-                {'index': 2, 'language': 'eng', 'name': 'English SDH', 'isdefault': False, 'isforced': False},
-            ],
-            'currentsubtitle': {'index': 0, 'language': 'rus', 'name': 'Russian'},
-            'subtitleenabled': False,
-        }
-
-        def fake_rpc(payload):
-            req = json.loads(payload)
-            if req['method'] == 'Player.GetActivePlayers':
-                return json.dumps({'result': [{'playerid': 1, 'type': 'video'}]})
-            return json.dumps({'result': rpc_props})
-
-        player = Mock()
-        with unittest.mock.patch.object(kodi.xbmc, 'executeJSONRPC', side_effect=fake_rpc):
-            # 1. Without sanitized CC: switches audio to main English (#2, skipping commentary #1)
-            #    AND switches subtitles to full English (#2, skipping forced #1) and enables them!
-            kodi.ensure_preferred_tracks(player, language='en', has_sanitized_cc=False)
-        player.setAudioStream.assert_called_once_with(2)
-        player.setSubtitleStream.assert_called_once_with(2)
-        player.showSubtitles.assert_called_with(True)
-
-        # 2. With sanitized CC attached: still switches audio to English #2 and enables subtitles,
-        #    but NEVER overwrites the sanitized external CC track with embedded subtitles!
-        player2 = Mock()
-        with unittest.mock.patch.object(kodi.xbmc, 'executeJSONRPC', side_effect=fake_rpc):
-            kodi.ensure_preferred_tracks(player2, language='en', has_sanitized_cc=True)
-        player2.setAudioStream.assert_called_once_with(2)
-        player2.setSubtitleStream.assert_not_called()
-        player2.showSubtitles.assert_called_with(True)
         backend2.set_subtitles.assert_called_with(False)
         pf2.tick(16.0, 100.0, 2.0)
         backend2.set_subtitles.assert_called_with(True)
@@ -438,6 +396,43 @@ class AutoCCKodiIntegrationTests(unittest.TestCase):
         self.xbmc.executeJSONRPC.return_value = json.dumps({'result': {'muted': False}})
         self.xbmc.getCondVisibility.return_value = False
         self.xbmc.getSkinDir.return_value = 'skin.estuary'
+
+    def test_ensure_preferred_tracks_selects_english_audio_and_subtitles_and_preserves_sanitized_cc(self):
+        rpc_props = {
+            'audiostreams': [
+                {'index': 0, 'language': 'rus', 'name': 'Russian DTS 5.1', 'isdefault': True, 'isoriginal': False},
+                {'index': 1, 'language': 'eng', 'name': 'English Director Commentary', 'isdefault': False, 'isoriginal': False},
+                {'index': 2, 'language': 'eng', 'name': 'English DTS-HD MA 5.1', 'isdefault': False, 'isoriginal': True},
+            ],
+            'currentaudiostream': {'index': 0, 'language': 'rus', 'name': 'Russian DTS 5.1'},
+            'subtitles': [
+                {'index': 0, 'language': 'rus', 'name': 'Russian', 'isdefault': True, 'isforced': False},
+                {'index': 1, 'language': 'eng', 'name': 'English Forced', 'isdefault': False, 'isforced': True},
+                {'index': 2, 'language': 'eng', 'name': 'English SDH', 'isdefault': False, 'isforced': False},
+            ],
+            'currentsubtitle': {'index': 0, 'language': 'rus', 'name': 'Russian'},
+            'subtitleenabled': False,
+        }
+
+        def fake_rpc(payload):
+            req = json.loads(payload)
+            if req['method'] == 'Player.GetActivePlayers':
+                return json.dumps({'result': [{'playerid': 1, 'type': 'video'}]})
+            return json.dumps({'result': rpc_props})
+
+        player = Mock()
+        with patch.object(self.kodi.xbmc, 'executeJSONRPC', side_effect=fake_rpc):
+            self.kodi.ensure_preferred_tracks(player, language='en', has_sanitized_cc=False)
+        player.setAudioStream.assert_called_once_with(2)
+        player.setSubtitleStream.assert_called_once_with(2)
+        player.showSubtitles.assert_called_with(True)
+
+        player2 = Mock()
+        with patch.object(self.kodi.xbmc, 'executeJSONRPC', side_effect=fake_rpc):
+            self.kodi.ensure_preferred_tracks(player2, language='en', has_sanitized_cc=True)
+        player2.setAudioStream.assert_called_once_with(2)
+        player2.setSubtitleStream.assert_not_called()
+        player2.showSubtitles.assert_called_with(True)
 
     def test_auto_cc_mp4_embedded_movie_hide_and_mask_sanitized_lifecycle(self):
         mp4_blob = make_mp4_with_tx3g([

@@ -843,7 +843,9 @@ class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
         sources = provider.search_parental_guides({
             'type': 'movie', 'title': 'Titanic', 'releaseYear': 1997, 'imdb': 'tt0120338',
         })
-        self.assertEqual(len(calls), 2)
+        # Two parallel searches (general + dedicated Sex/Nudity deep dive), each falling back from sonar to :online
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertTrue(any(c['model'] == 'google/gemini-2.5-flash:online' for c in calls))
         self.assertEqual(len(sources), 1)
         self.assertEqual(sources[0]['url'], 'https://www.imdb.com/title/tt0120338/parentalguide')
         self.assertIn('sketching scene', sources[0]['text'])

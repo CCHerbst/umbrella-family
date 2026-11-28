@@ -532,7 +532,7 @@ _SUBTITLE_AD_RE = re.compile(
 )
 
 
-def build_dialogue_scene_map(cues, max_samples=None, max_chars=52000, bucket_seconds=30):
+def build_dialogue_scene_map(cues, max_samples=None, max_chars=95000, bucket_seconds=30):
     """Build a dense, chronological time-coded dialogue digest from SRT cues so the LLM
     can anchor visual/thematic scenes to exact integer second windows on the real clock.
 
