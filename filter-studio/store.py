@@ -23,6 +23,11 @@ from formats import (
     normalize_intensity,
     parse_clock,
 )
+from guide_schema import (
+    CONFIG_PRESETS,
+    evaluate_row_enabled_for_config,
+    normalize_config_rules,
+)
 
 
 def validate_sheet(payload):
@@ -213,6 +218,23 @@ class FilterStore:
                 )
             ''')
 
+            # Named viewer configurations per guide (e.g. Kids 8+, Teens 13+, Clean Language)
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS guide_configs (
+                    id TEXT PRIMARY KEY,
+                    guide_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    preset TEXT NOT NULL DEFAULT 'custom',
+                    rules_json TEXT NOT NULL DEFAULT '{}',
+                    overrides_json TEXT NOT NULL DEFAULT '{}',
+                    published_sheet_id TEXT,
+                    published_at REAL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_guide_configs_guide ON guide_configs(guide_id)')
+
     def _seed_if_empty(self):
         with closing(self._connect()) as conn:
             count = conn.execute('SELECT COUNT(*) FROM filter_sheets').fetchone()[0]
@@ -345,10 +367,11 @@ class FilterStore:
         with closing(self._connect()) as conn:
             return int(conn.execute('SELECT COUNT(*) FROM content_guides').fetchone()[0])
 
-    def _guide_summary(self, row):
+    def _guide_summary(self, row, config_names=None):
         data = json.loads(row['guide_json'])
         rows = data.get('rows') or []
         media = data.get('media') or {}
+        cnames = list(config_names or [])
         return {
             'id': row['id'],
             'cacheKey': row['cache_key'],
@@ -369,6 +392,8 @@ class FilterStore:
             'enabledCount': sum(1 for r in rows if r.get('enabled', True) is not False),
             'verifiedCount': sum(1 for r in rows if r.get('timingStatus') == 'verified'),
             'languageRowCount': sum(1 for r in rows if r.get('isLanguageEvent')),
+            'configCount': len(cnames),
+            'configNames': cnames,
             'generatedAt': data.get('generatedAt'),
             'updatedAt': row['updated_at'],
         }
@@ -388,7 +413,11 @@ class FilterStore:
         where = (' WHERE ' + ' AND '.join(clauses)) if clauses else ''
         with closing(self._connect()) as conn:
             rows = conn.execute('SELECT * FROM content_guides' + where + ' ORDER BY updated_at DESC', params).fetchall()
-        return [self._guide_summary(r) for r in rows]
+            cfg_rows = conn.execute('SELECT guide_id, name FROM guide_configs ORDER BY created_at ASC').fetchall()
+        cfg_map = {}
+        for cr in cfg_rows:
+            cfg_map.setdefault(cr['guide_id'], []).append(cr['name'])
+        return [self._guide_summary(r, config_names=cfg_map.get(r['id'])) for r in rows]
 
     def get_guide(self, guide_id):
         if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(guide_id or '')):
@@ -400,6 +429,7 @@ class FilterStore:
         guide = json.loads(row['guide_json'])
         guide['cacheKey'] = row['cache_key']
         guide['revisionCount'] = len(self.list_revisions(guide_id))
+        guide['configs'] = self.list_configs(guide_id, guide=guide, guide_updated_at=row['updated_at'])
         return guide
 
     def get_guide_by_cache_key(self, cache_key):
@@ -458,7 +488,155 @@ class FilterStore:
             return False
         with closing(self._connect()) as conn, conn:
             conn.execute('DELETE FROM guide_revisions WHERE guide_id = ?', (guide_id,))
+            conn.execute('DELETE FROM guide_configs WHERE guide_id = ?', (guide_id,))
             cur = conn.execute('DELETE FROM content_guides WHERE id = ?', (guide_id,))
+            return cur.rowcount > 0
+
+    # --- Viewer Configurations (Multiple Age/Family Profiles per Guide) ---
+    def _config_to_dict(self, row, guide=None, guide_updated_at=None, existing_sheets=None):
+        rules = normalize_config_rules(json.loads(row['rules_json'] or '{}'), preset=row['preset'] or 'custom')
+        overrides = json.loads(row['overrides_json'] or '{}')
+        pub_id = row['published_sheet_id']
+        if pub_id and existing_sheets is not None and pub_id not in existing_sheets:
+            pub_id = None
+        pub_at = row['published_at']
+        latest_change = max(float(row['updated_at'] or 0), float(guide_updated_at or 0))
+        if not pub_id or not pub_at:
+            sync_status = 'draft'
+        elif latest_change > float(pub_at) + 0.5:
+            sync_status = 'needs_sync'
+        else:
+            sync_status = 'synced'
+
+        out = {
+            'id': row['id'],
+            'guideId': row['guide_id'],
+            'name': row['name'],
+            'preset': row['preset'],
+            'rules': rules,
+            'overrides': overrides,
+            'publishedSheetId': pub_id,
+            'publishedAt': pub_at,
+            'mcfUrl': ('/api/filters/%s.mcf' % pub_id) if pub_id else None,
+            'syncStatus': sync_status,
+            'createdAt': row['created_at'],
+            'updatedAt': row['updated_at'],
+        }
+        if guide is not None:
+            g_rows = guide.get('rows') or []
+            enabled_rows = [r for r in g_rows if evaluate_row_enabled_for_config(r, out)]
+            out['enabledCount'] = len(enabled_rows)
+            out['totalRows'] = len(g_rows)
+            out['verifiedEnabledCount'] = sum(1 for r in enabled_rows if r.get('timingStatus') == 'verified')
+            out['approxEnabledCount'] = sum(1 for r in enabled_rows if r.get('timingStatus') == 'approximate')
+            out['untimedEnabledCount'] = sum(1 for r in enabled_rows if r.get('timingStatus') == 'unknown' or r.get('startSeconds') is None)
+        return out
+
+    def list_configs(self, guide_id, guide=None, guide_updated_at=None):
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                'SELECT * FROM guide_configs WHERE guide_id = ? ORDER BY created_at ASC',
+                (guide_id,),
+            ).fetchall()
+            pub_ids = [r['published_sheet_id'] for r in rows if r['published_sheet_id']]
+            existing_sheets = set()
+            if pub_ids:
+                placeholders = ','.join('?' for _ in pub_ids)
+                for sr in conn.execute('SELECT id FROM filter_sheets WHERE id IN (%s)' % placeholders, pub_ids).fetchall():
+                    existing_sheets.add(sr['id'])
+            if guide_updated_at is None:
+                gr = conn.execute('SELECT updated_at FROM content_guides WHERE id = ?', (guide_id,)).fetchone()
+                guide_updated_at = gr['updated_at'] if gr else 0
+        return [
+            self._config_to_dict(r, guide=guide, guide_updated_at=guide_updated_at, existing_sheets=existing_sheets)
+            for r in rows
+        ]
+
+    def get_config(self, guide_id, config_id, guide=None):
+        if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(config_id or '')):
+            return None
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                'SELECT * FROM guide_configs WHERE guide_id = ? AND id = ?',
+                (guide_id, config_id),
+            ).fetchone()
+            if not row:
+                return None
+            existing_sheets = set()
+            if row['published_sheet_id']:
+                if conn.execute('SELECT 1 FROM filter_sheets WHERE id = ?', (row['published_sheet_id'],)).fetchone():
+                    existing_sheets.add(row['published_sheet_id'])
+            gr = conn.execute('SELECT updated_at FROM content_guides WHERE id = ?', (guide_id,)).fetchone()
+            guide_updated_at = gr['updated_at'] if gr else 0
+        return self._config_to_dict(row, guide=guide, guide_updated_at=guide_updated_at, existing_sheets=existing_sheets)
+
+    def create_config(self, guide_id, name=None, preset='custom', rules=None, overrides=None, duplicate_from=None):
+        preset_key = str(preset or 'custom').strip().lower()
+        if preset_key not in CONFIG_PRESETS:
+            preset_key = 'custom'
+        clean_rules = normalize_config_rules(rules, preset=preset_key)
+        clean_overrides = {}
+        if duplicate_from:
+            src = self.get_config(guide_id, duplicate_from)
+            if src:
+                clean_rules = normalize_config_rules(rules or src['rules'], preset=src['preset'])
+                clean_overrides = dict(src['overrides'] or {})
+                if not name:
+                    name = (src['name'] + ' (Copy)')[:80]
+        if isinstance(overrides, dict):
+            for k, v in overrides.items():
+                clean_overrides[str(k)] = bool(v)
+        clean_name = str(name or CONFIG_PRESETS[preset_key]['name']).strip()[:80]
+        if not clean_name:
+            raise ValueError('Configuration name is required')
+        cfg_id = 'cfg_' + uuid.uuid4().hex[:10]
+        now = time.time()
+        with closing(self._connect()) as conn, conn:
+            conn.execute('''
+                INSERT INTO guide_configs (
+                    id, guide_id, name, preset, rules_json, overrides_json,
+                    published_sheet_id, published_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+            ''', (cfg_id, guide_id, clean_name, preset_key, json.dumps(clean_rules), json.dumps(clean_overrides), now, now))
+        return self.get_config(guide_id, cfg_id)
+
+    def update_config(self, guide_id, config_id, name=None, rules=None, overrides_patch=None, reset_overrides=False):
+        cur = self.get_config(guide_id, config_id)
+        if not cur:
+            return None
+        new_name = str(name).strip()[:80] if name is not None else cur['name']
+        if not new_name:
+            raise ValueError('Configuration name cannot be empty')
+        new_rules = normalize_config_rules(rules, preset=cur['preset']) if rules is not None else cur['rules']
+        new_overrides = {} if reset_overrides else dict(cur['overrides'] or {})
+        if isinstance(overrides_patch, dict):
+            for k, v in overrides_patch.items():
+                if v is None:
+                    new_overrides.pop(str(k), None)
+                else:
+                    new_overrides[str(k)] = bool(v)
+        now = time.time()
+        with closing(self._connect()) as conn, conn:
+            conn.execute('''
+                UPDATE guide_configs SET name=?, rules_json=?, overrides_json=?, updated_at=?
+                WHERE guide_id=? AND id=?
+            ''', (new_name, json.dumps(new_rules), json.dumps(new_overrides), now, guide_id, config_id))
+        return self.get_config(guide_id, config_id)
+
+    def mark_config_published(self, guide_id, config_id, sheet_id):
+        now = time.time()
+        with closing(self._connect()) as conn, conn:
+            conn.execute('''
+                UPDATE guide_configs SET published_sheet_id=?, published_at=?
+                WHERE guide_id=? AND id=?
+            ''', (sheet_id, now, guide_id, config_id))
+        return self.get_config(guide_id, config_id)
+
+    def delete_config(self, guide_id, config_id):
+        if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(config_id or '')):
+            return False
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute('DELETE FROM guide_configs WHERE guide_id = ? AND id = ?', (guide_id, config_id))
             return cur.rowcount > 0
 
     def list_revisions(self, guide_id):

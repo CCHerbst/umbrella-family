@@ -55,7 +55,11 @@ EDITION_PATTERNS = (
 NON_THEATRICAL_CUTS = frozenset((
     'Extended', "Director's Cut", 'Final Cut', 'Unrated', 'Special Edition', 'Ultimate Edition',
 ))
-_SPLIT_DISC_RE = re.compile(r'\b(cd\s*0?[123]|disc\s*0?[123]|dvd\s*0?[123]|part\s*0?[123]|vcd\s*0?[123])\b|[_.-]cd0?[12]\b', re.I)
+_SPLIT_DISC_RE = re.compile(
+    r'\b(cd\s*0?[123]|disc\s*0?[123]|dvd\s*0?[123]|part\s*0?[123]|pt\.?\s*0?[123]|vcd\s*0?[123]|1\s*of\s*[23]|2\s*of\s*[23])\b'
+    r'|[_.-]cd0?[12]\b|(?:[-_(]\s*[12]\s*\)?\.(?:srt|vtt)$)',
+    re.I,
+)
 
 
 def _is_allowed_sub_host(hostname, allowed_hosts=ALLOWED_SUB_HOSTS):
@@ -613,8 +617,8 @@ def discover_editions(imdb_id, media_type='movie', tmdb_notes=None, runtime_seco
                     if _SPLIT_DISC_RE.search(fname):
                         continue
                     last_ts = _parse_hms_approx(it.get('SubLastTS'))
-                    # Skip clearly truncated/half-disc tracks (<55% of known theatrical runtime)
-                    if runtime_seconds and last_ts and last_ts < int(runtime_seconds * 0.55):
+                    # Skip truncated/half-disc tracks (<72% of known theatrical runtime)
+                    if runtime_seconds and last_ts and last_ts < int(runtime_seconds * 0.72):
                         continue
                     dl = int(it.get('SubDownloadsCnt') or 0) if str(it.get('SubDownloadsCnt') or '').isdigit() else 0
                     fps = str(it.get('MovieFPS') or '')
@@ -656,6 +660,9 @@ def discover_editions(imdb_id, media_type='movie', tmdb_notes=None, runtime_seco
                 est_min = int(round((ed_ts + credits_buf) / 60.0))
                 approx = True
         else:
+            # An Extended/Ultimate cut cannot be shorter than Theatrical; ignore truncated split-disc timestamps
+            if lbl in ('Extended', 'Ultimate Edition') and ed_ts and th_ts and ed_ts < th_ts:
+                ed_ts = None
             if ed_ts and th_ts and abs(ed_ts - th_ts) <= 180 and rt_min_tmdb:
                 est_min = rt_min_tmdb
                 approx = False

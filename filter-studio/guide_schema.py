@@ -701,7 +701,141 @@ def validate_content_guide(payload):
     }
 
 
-def export_guide_markdown(guide):
+# --- Viewer Configurations / Presets (multiple age-group/family profiles per film) ---
+CONFIG_PRESETS = {
+    'kids_8': {
+        'id': 'kids_8',
+        'name': 'Kids (8+)',
+        'description': 'Strict family profile — enables Low+ visual & language rows plus Religious Disrespect.',
+        'rules': {
+            'include_visual': True,
+            'include_language': True,
+            'min_visual_intensity': 'low',
+            'min_language_intensity': 'low',
+            'flag_religious_disrespect_any': True,
+            'preview_padding_seconds': 0,
+        },
+    },
+    'teens_13': {
+        'id': 'teens_13',
+        'name': 'Teens (13+)',
+        'description': 'Moderate teen profile — enables High+ visual scenes (nudity, sex, graphic violence) & High+ language.',
+        'rules': {
+            'include_visual': True,
+            'include_language': True,
+            'min_visual_intensity': 'high',
+            'min_language_intensity': 'high',
+            'flag_religious_disrespect_any': False,
+            'preview_padding_seconds': 0,
+        },
+    },
+    'clean_language': {
+        'id': 'clean_language',
+        'name': 'Clean Language (Adults)',
+        'description': 'Mutes profanity, slurs & religious disrespect while leaving all visual scenes untouched.',
+        'rules': {
+            'include_visual': False,
+            'include_language': True,
+            'min_visual_intensity': 'very_high',
+            'min_language_intensity': 'low',
+            'flag_religious_disrespect_any': True,
+            'preview_padding_seconds': 0,
+        },
+    },
+    'custom': {
+        'id': 'custom',
+        'name': 'Custom Profile',
+        'description': 'Starts with all rows enabled (or copied from an existing configuration) for manual selection.',
+        'rules': {
+            'include_visual': True,
+            'include_language': True,
+            'min_visual_intensity': 'low',
+            'min_language_intensity': 'low',
+            'flag_religious_disrespect_any': False,
+            'preview_padding_seconds': 0,
+        },
+    },
+}
+
+
+def normalize_config_rules(raw_rules=None, preset='custom'):
+    base = dict((CONFIG_PRESETS.get(preset) or CONFIG_PRESETS['custom'])['rules'])
+    if isinstance(raw_rules, dict):
+        if 'include_visual' in raw_rules:
+            base['include_visual'] = bool(raw_rules['include_visual'])
+        if 'include_language' in raw_rules:
+            base['include_language'] = bool(raw_rules['include_language'])
+        if raw_rules.get('min_visual_intensity'):
+            norm = normalize_guide_intensity(raw_rules['min_visual_intensity'])
+            if norm:
+                base['min_visual_intensity'] = norm
+        if raw_rules.get('min_language_intensity'):
+            norm = normalize_guide_intensity(raw_rules['min_language_intensity'])
+            if norm:
+                base['min_language_intensity'] = norm
+        if 'flag_religious_disrespect_any' in raw_rules:
+            base['flag_religious_disrespect_any'] = bool(raw_rules['flag_religious_disrespect_any'])
+        if raw_rules.get('preview_padding_seconds') is not None:
+            base['preview_padding_seconds'] = max(0, min(60, int(raw_rules['preview_padding_seconds'])))
+    return base
+
+
+def evaluate_row_enabled_for_config(row, config):
+    """Deterministically evaluate whether one guide row is ON or OFF under a named Configuration."""
+    if not config:
+        return row.get('enabled', True) is not False
+    overrides = config.get('overrides') or {}
+    ev_id = row.get('id')
+    if ev_id in overrides:
+        return bool(overrides[ev_id])
+    if row.get('enabled', True) is False:
+        return False
+    rules = normalize_config_rules(config.get('rules'), preset=config.get('preset') or 'custom')
+    cats = row.get('categories') or []
+    is_lang = bool(cats) and all(c.get('category') in LANGUAGE_CATEGORY_SET for c in cats)
+    if is_lang and not rules['include_language']:
+        return False
+    if not is_lang and not rules['include_visual']:
+        return False
+    has_rel = any(c.get('category') == 'religious_disrespect' for c in cats)
+    if rules['flag_religious_disrespect_any'] and has_rel:
+        return True
+    row_rank = INTENSITY_RANK.get(row.get('intensity') or highest_intensity(cats), 0)
+    min_key = 'min_language_intensity' if is_lang else 'min_visual_intensity'
+    return row_rank >= INTENSITY_RANK.get(rules[min_key], 0)
+
+
+def config_to_filter_sheet_payload(guide, config, options=None):
+    """Build a Kodi-ready MCF 1.1.0 filter sheet payload directly from a Guide + Configuration."""
+    opts = dict(options or {})
+    rules = normalize_config_rules(config.get('rules'), preset=config.get('preset') or 'custom')
+    scoped_rows = []
+    for r in guide.get('rows', []):
+        rcopy = dict(r)
+        rcopy['enabled'] = evaluate_row_enabled_for_config(r, config)
+        scoped_rows.append(rcopy)
+    scoped_guide = dict(guide, rows=scoped_rows)
+    return guide_to_filter_sheet_payload(
+        scoped_guide,
+        version_label=config.get('name') or 'Standard',
+        options={
+            'include_visual': True,
+            'include_language': True,
+            'min_visual_intensity': 'low',
+            'min_language_intensity': 'low',
+            'flag_religious_disrespect_any': True,
+            'include_approximate': bool(opts.get('include_approximate', False)),
+            'preview_padding_seconds': int(
+                opts['preview_padding_seconds']
+                if opts.get('preview_padding_seconds') is not None
+                else rules.get('preview_padding_seconds', 0)
+            ),
+            'author': opts.get('author') or ('CleanCut · %s' % (config.get('name') or 'Profile')),
+        },
+    )
+
+
+def export_guide_markdown(guide, config=None):
     """Export exact 5-column Markdown table with metadata and qualification notes."""
     m = guide['media']
     ep = ''
@@ -730,10 +864,12 @@ def export_guide_markdown(guide):
             guide.get('generatedAt', ''), guide.get('schemaVersion', SCHEMA_VERSION), guide.get('rubricVersion', RUBRIC_VERSION),
         ),
     ]
+    if config:
+        lines.append('- **Configuration:** %s' % config.get('name', ''))
     if guide.get('limitations'):
         lines.append('- **Qualifications & Limitations:** ' + ' '.join(guide['limitations']))
     all_rows = guide.get('rows', [])
-    active_rows = [r for r in all_rows if r.get('enabled', True) is not False]
+    active_rows = [r for r in all_rows if evaluate_row_enabled_for_config(r, config)]
     disabled_count = len(all_rows) - len(active_rows)
     if disabled_count:
         lines.append('- **Excluded Rows:** %d disabled row(s) omitted from this export.' % disabled_count)
@@ -760,17 +896,19 @@ def export_guide_markdown(guide):
     return '\n'.join(lines) + '\n'
 
 
-def export_guide_csv(guide):
+def export_guide_csv(guide, config=None):
     """Export exact 5-column CSV with metadata comment header."""
     buf = io.StringIO()
     m = guide['media']
     all_rows = guide.get('rows', [])
-    active_rows = [r for r in all_rows if r.get('enabled', True) is not False]
+    active_rows = [r for r in all_rows if evaluate_row_enabled_for_config(r, config)]
     disabled_count = len(all_rows) - len(active_rows)
     buf.write('# Title: %s (%s) | ID: %s | Edition: %s | Visual Coverage: %s | Dialogue Coverage: %s\n' % (
         m.get('title', ''), m.get('releaseYear') or '', m.get('imdb') or m.get('id') or '',
         m.get('edition') or 'Unspecified', guide.get('coverage', ''), guide.get('dialogueCoverage', ''),
     ))
+    if config:
+        buf.write('# Configuration: %s\n' % config.get('name', ''))
     if disabled_count:
         buf.write('# Excluded: %d disabled row(s) omitted.\n' % disabled_count)
     for lim in guide.get('limitations', []):

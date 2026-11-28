@@ -383,6 +383,38 @@
     .lang-stat-val { font-size: 18px; font-weight: 700; line-height: 1.2; }
     .lang-stat-lbl { font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 2px; }
 
+    /* Viewer Configurations / Age-Group Profiles Strip */
+    .config-panel {
+      padding: 13px 16px; margin-bottom: 16px; border-radius: 12px;
+      border: 1px solid var(--border-strong); background: var(--surface-2);
+    }
+    .config-panel-head {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; margin-bottom: 10px;
+    }
+    .config-pills { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+    .config-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px;
+      border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface);
+      color: var(--ink); font-size: 12.5px; font-weight: 600; cursor: pointer;
+      transition: border-color 140ms, background 140ms, box-shadow 140ms;
+    }
+    .config-pill:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .config-pill.active {
+      border-color: var(--accent); background: var(--accent); color: var(--accent-ink);
+      box-shadow: 0 2px 10px var(--accent-soft);
+    }
+    .config-pill.active .badge { background: rgba(255,255,255,0.22); color: #ffffff; }
+    .config-pill-quick {
+      border-style: dashed; color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+    }
+    .config-pill-quick:hover { background: var(--accent); color: var(--accent-ink); }
+    .config-active-bar {
+      margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 12.5px; color: var(--muted);
+    }
+
     /* 5-Column Guide Table */
     .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
     table.guide-table { width: 100%; border-collapse: collapse; min-width: 820px; }
@@ -829,6 +861,27 @@
           <div class="lang-strip" id="gd-lang-strip"></div>
         </div>
 
+        <!-- Viewer Configurations Bar (Multiple Kodi Profiles per Film: e.g. 8+, 13+, Clean Language) -->
+        <div class="config-panel" id="gd-config-panel">
+          <div class="config-panel-head">
+            <div>
+              <strong style="font-size:13.5px;">Viewer Configurations (Kodi Versions)</strong>
+              <span style="font-size:12px;color:var(--muted);margin-left:6px;">Create separate profiles like <strong>Kids (8+)</strong> and <strong>Teens (13+)</strong> from this single guide — shared timestamps, independent switches.</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" id="gd-new-config-btn">+ New Configuration</button>
+          </div>
+          <div class="config-pills" id="gd-config-pills"></div>
+          <div class="config-active-bar hidden" id="gd-config-active-bar">
+            <div id="gd-config-active-desc"></div>
+            <div class="toolbar">
+              <button type="button" class="btn btn-sm btn-primary" id="gd-cfg-publish-btn">Publish to Kodi</button>
+              <button type="button" class="btn btn-sm" id="gd-cfg-dup-btn">Duplicate</button>
+              <button type="button" class="btn btn-sm" id="gd-cfg-rename-btn">Rename</button>
+              <button type="button" class="btn btn-sm btn-danger" id="gd-cfg-delete-btn">Delete</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Filter & Sort Controls -->
         <div class="card-header" style="margin-bottom:10px;">
           <div class="toolbar">
@@ -1136,11 +1189,48 @@
     </div>
   </div>
 
+  <!-- New Viewer Configuration Modal (8+, 13+, Clean Language, Custom) -->
+  <div class="modal-backdrop" id="new-config-modal">
+    <div class="modal">
+      <h2>Create Viewer Configuration</h2>
+      <p class="card-sub">Adds a named profile (e.g., <strong>Kids (8+)</strong> or <strong>Teens (13+)</strong>) on top of this film's guide. Timestamps stay shared; each configuration keeps its own row switches and publishes as its own selectable version in Kodi.</p>
+      <div class="preset-grid">
+        <button type="button" class="preset-btn" data-cfg-preset="kids_8">
+          <strong>Kids (8+) · Strict</strong>
+          <span>Enables Low+ visual &amp; language rows plus Religious Disrespect.</span>
+        </button>
+        <button type="button" class="preset-btn" data-cfg-preset="teens_13">
+          <strong>Teens (13+) · Standard</strong>
+          <span>Enables High+ visual (nudity, sex, intense violence) &amp; High+ language.</span>
+        </button>
+        <button type="button" class="preset-btn" data-cfg-preset="clean_language">
+          <strong>Clean Language (Adults)</strong>
+          <span>Mutes profanity, slurs &amp; religious disrespect; keeps all visual scenes.</span>
+        </button>
+        <button type="button" class="preset-btn" data-cfg-preset="custom">
+          <strong>Blank / All Enabled</strong>
+          <span>Starts with every row enabled so you can toggle off what you want to keep.</span>
+        </button>
+      </div>
+      <div style="margin-top:14px;">
+        <label class="field-label" for="new-cfg-name">Or enter a custom configuration name</label>
+        <div style="display:flex;gap:8px;">
+          <input class="input" id="new-cfg-name" placeholder="e.g. Young Kids (6+), Family Movie Night, Grandparents">
+          <button type="button" class="btn btn-primary" id="new-cfg-custom-btn">Create</button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="new-cfg-cancel">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Publish Guide -> Kodi Age-Group Filter Modal -->
   <div class="modal-backdrop" id="publish-modal">
     <div class="modal">
-      <h2>Publish Age-Group Filter Sheet to Kodi (.mcf)</h2>
-      <p class="card-sub">Creates a Kodi-ready <strong>MovieContentFilter 1.1.0</strong> version from this canonical guide without altering underlying content intensities.</p>
+      <h2 id="pub-modal-title">Publish Age-Group Filter Sheet to Kodi (.mcf)</h2>
+      <p class="card-sub" id="pub-modal-sub">Creates a Kodi-ready <strong>MovieContentFilter 1.1.0</strong> version from this canonical guide without altering underlying content intensities.</p>
+      <div id="pub-config-summary" class="alert hidden" style="margin-top:12px;"></div>
       <div class="grid-2" style="margin-top:12px;">
         <div>
           <label class="field-label" for="pub-ver">Age-Group / Version Name</label>
@@ -1151,30 +1241,32 @@
           <input class="input" id="pub-pad" type="number" min="0" max="60" value="0">
         </div>
       </div>
-      <div class="grid-2" style="margin-top:12px;">
-        <div>
-          <label class="field-label" for="pub-min-vis">Visual/Thematic Minimum Intensity</label>
-          <select class="select" id="pub-min-vis">
-            <option value="low">Low &amp; above (strict)</option>
-            <option value="moderate">Moderate &amp; above</option>
-            <option value="high">High &amp; above</option>
-            <option value="very_high">Very High only</option>
-          </select>
+      <div id="pub-rules-wrap">
+        <div class="grid-2" style="margin-top:12px;">
+          <div>
+            <label class="field-label" for="pub-min-vis">Visual/Thematic Minimum Intensity</label>
+            <select class="select" id="pub-min-vis">
+              <option value="low">Low &amp; above (strict)</option>
+              <option value="moderate">Moderate &amp; above</option>
+              <option value="high">High &amp; above</option>
+              <option value="very_high">Very High only</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="pub-min-lang">Language Minimum Intensity (Mute)</label>
+            <select class="select" id="pub-min-lang">
+              <option value="low">Low &amp; above (mute all)</option>
+              <option value="moderate" selected>Moderate &amp; above</option>
+              <option value="high">High &amp; above</option>
+              <option value="very_high">Very High only</option>
+            </select>
+          </div>
         </div>
-        <div>
-          <label class="field-label" for="pub-min-lang">Language Minimum Intensity (Mute)</label>
-          <select class="select" id="pub-min-lang">
-            <option value="low">Low &amp; above (mute all)</option>
-            <option value="moderate" selected>Moderate &amp; above</option>
-            <option value="high">High &amp; above</option>
-            <option value="very_high">Very High only</option>
-          </select>
+        <div class="check-row" style="margin-top:12px;">
+          <label><input type="checkbox" id="pub-inc-vis" checked> Include Visual/Thematic skips</label>
+          <label><input type="checkbox" id="pub-inc-lang" checked> Include Language mutes (tight per-occurrence cues)</label>
+          <label><input type="checkbox" id="pub-flag-rel"> Flag Religious Disrespect at any intensity</label>
         </div>
-      </div>
-      <div class="check-row" style="margin-top:12px;">
-        <label><input type="checkbox" id="pub-inc-vis" checked> Include Visual/Thematic skips</label>
-        <label><input type="checkbox" id="pub-inc-lang" checked> Include Language mutes (tight per-occurrence cues)</label>
-        <label><input type="checkbox" id="pub-flag-rel"> Flag Religious Disrespect at any intensity</label>
       </div>
       <div class="alert alert-amber" style="margin-top:12px;margin-bottom:0;">
         <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
@@ -1411,6 +1503,7 @@
     let guides = [];
     let gFilterType = 'all';
     let currentGuide = null;
+    let activeConfigId = null; // null = Master Guide, or cfg_... for a named Configuration
     let activeJobId = null;
     let jobPollTimer = null;
     let uploadedSubText = '';
@@ -1583,6 +1676,7 @@
             ${typeBadge}
             ${g.certification ? `<span class="badge">${esc(g.certification)}</span>` : ''}
             ${genreBadges}
+            ${g.configCount ? `<span class="badge badge-teal">${g.configCount} config${g.configCount === 1 ? '' : 's'}</span>` : ''}
             <span class="badge ${covCls}">${esc(g.coverage.replace('_', ' '))}</span>
             <span class="badge">${esc(rowLabel)}</span>
           </div>
@@ -1654,15 +1748,128 @@
       const data = await api('/api/guides');
       guides = data.guides || [];
       renderGuideSidebar();
-      if (selectId) await loadGuide(selectId);
+      if (selectId) await loadGuide(selectId, true);
       else if (!currentGuide && guides.length) await loadGuide(guides[0].id);
     }
 
-    async function loadGuide(id) {
+    async function loadGuide(id, keepConfigId = false) {
       try {
+        const prevGuideId = currentGuide?.id;
         currentGuide = await api('/api/guides/' + id);
+        if (!keepConfigId || prevGuideId !== id) {
+          activeConfigId = null;
+        } else if (activeConfigId && !(currentGuide.configs || []).some(c => c.id === activeConfigId)) {
+          activeConfigId = null;
+        }
         renderGuideDetail();
         renderGuideSidebar();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    function getActiveConfig() {
+      if (!currentGuide || !activeConfigId) return null;
+      return (currentGuide.configs || []).find(c => c.id === activeConfigId) || null;
+    }
+
+    function isRowEnabledInActiveView(row) {
+      const cfg = getActiveConfig();
+      if (!cfg) return row.enabled !== false;
+      const ov = cfg.overrides || {};
+      if (Object.prototype.hasOwnProperty.call(ov, row.id)) return Boolean(ov[row.id]);
+      if (row.enabled === false) return false;
+      const rules = cfg.rules || {};
+      const cats = row.categories || [];
+      const isLang = cats.length > 0 && cats.every(c => LANG_SET.has(c.category));
+      if (isLang && rules.include_language === false) return false;
+      if (!isLang && rules.include_visual === false) return false;
+      const hasRel = cats.some(c => c.category === 'religious_disrespect');
+      if (rules.flag_religious_disrespect_any && hasRel) return true;
+      const minKey = isLang ? 'min_language_intensity' : 'min_visual_intensity';
+      const minRank = INT_RANK[rules[minKey] || 'low'] ?? 0;
+      return (INT_RANK[row.intensity || 'moderate'] ?? 0) >= minRank;
+    }
+
+    function renderConfigBar() {
+      if (!currentGuide) return;
+      const configs = currentGuide.configs || [];
+      const activeCfg = getActiveConfig();
+      const pillsEl = $('gd-config-pills');
+      const allCount = (currentGuide.rows || []).length;
+
+      const pills = [
+        `<button type="button" class="config-pill ${!activeCfg ? 'active' : ''}" data-select-cfg="">
+          <span>Master Guide</span>
+          <span class="badge">${allCount} rows</span>
+        </button>`,
+      ];
+      configs.forEach(c => {
+        const isAct = activeCfg && activeCfg.id === c.id;
+        const syncBadge = c.syncStatus === 'synced'
+          ? '<span class="badge badge-teal">Published ✓</span>'
+          : (c.syncStatus === 'needs_sync'
+            ? '<span class="badge badge-amber">Needs Sync</span>'
+            : '<span class="badge">Draft</span>');
+        pills.push(`
+          <button type="button" class="config-pill ${isAct ? 'active' : ''}" data-select-cfg="${esc(c.id)}">
+            <span>${esc(c.name)}</span>
+            <span class="badge">${c.enabledCount ?? 0} on</span>
+            ${syncBadge}
+          </button>`);
+      });
+      if (!configs.length) {
+        pills.push(`<button type="button" class="config-pill config-pill-quick" data-quick-preset="kids_8">+ Kids (8+)</button>`);
+        pills.push(`<button type="button" class="config-pill config-pill-quick" data-quick-preset="teens_13">+ Teens (13+)</button>`);
+        pills.push(`<button type="button" class="config-pill config-pill-quick" data-quick-preset="clean_language">+ Clean Language</button>`);
+      }
+      pillsEl.innerHTML = pills.join('');
+
+      pillsEl.querySelectorAll('[data-select-cfg]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeConfigId = btn.dataset.selectCfg || null;
+          renderConfigBar();
+          renderGuideTable();
+        });
+      });
+      pillsEl.querySelectorAll('[data-quick-preset]').forEach(btn => {
+        btn.addEventListener('click', () => createConfiguration({ preset: btn.dataset.quickPreset }));
+      });
+
+      const actBar = $('gd-config-active-bar');
+      const pubTopBtn = $('gd-publish-btn');
+      const cfgQuery = activeCfg ? `?config=${encodeURIComponent(activeCfg.id)}` : '';
+      $('gd-dl-csv').href = `/api/guides/${currentGuide.id}.csv${cfgQuery}`;
+      $('gd-dl-md').href = `/api/guides/${currentGuide.id}.md${cfgQuery}`;
+
+      if (activeCfg) {
+        actBar.classList.remove('hidden');
+        const syncLabel = activeCfg.syncStatus === 'synced'
+          ? 'Synced with Kodi'
+          : (activeCfg.syncStatus === 'needs_sync' ? 'Modified since last Kodi publish' : 'Not yet published to Kodi');
+        $('gd-config-active-desc').innerHTML =
+          `Editing <strong style="color:var(--ink);">${esc(activeCfg.name)}</strong> · ${activeCfg.enabledCount ?? 0} of ${allCount} rows enabled · <span>${syncLabel}</span>`;
+        const pubVerb = activeCfg.publishedSheetId ? `Sync "${activeCfg.name}" to Kodi` : `Publish "${activeCfg.name}" to Kodi`;
+        $('gd-cfg-publish-btn').textContent = pubVerb;
+        pubTopBtn.textContent = pubVerb;
+      } else {
+        actBar.classList.add('hidden');
+        pubTopBtn.textContent = 'Publish CleanCut Filter to Kodi';
+      }
+    }
+
+    async function createConfiguration(opts = {}) {
+      if (!currentGuide) return;
+      try {
+        const res = await api(`/api/guides/${currentGuide.id}/configs`, {
+          method: 'POST',
+          body: JSON.stringify(opts),
+        });
+        currentGuide = res.guide;
+        activeConfigId = res.config.id;
+        $('new-config-modal').classList.remove('open');
+        $('new-cfg-name').value = '';
+        renderGuideDetail();
+        await refreshGuides(currentGuide.id);
+        toast(`Created "${res.config.name}" (${res.config.enabledCount} rows enabled)`);
       } catch (e) { toast(e.message, true); }
     }
 
@@ -1679,14 +1886,16 @@
 
     function renderGuideRowHtml(r) {
       const blur = $('gd-spoiler-hide').checked;
-      const isEnabled = r.enabled !== false;
+      const isEnabled = isRowEnabledInActiveView(r);
+      const activeCfg = getActiveConfig();
       const highlightRel = isEnabled && $('gd-flag-rel').checked && (r.categories || []).some(c => c.category === 'religious_disrespect');
       const catNames = (r.categories || []).map(c => CAT_LABELS[c.category] || c.category).join(', ');
       const intId = r.intensity || 'moderate';
       const intLbl = INT_LABELS[intId] || intId;
       const tf = r.timeFrame || 'Not established';
+      const scopeName = activeCfg ? activeCfg.name : 'Master Guide';
       const extraBadges = [
-        !isEnabled ? '<span class="badge">Disabled</span>' : '',
+        !isEnabled ? `<span class="badge">Off${activeCfg ? ' in ' + esc(activeCfg.name) : ''}</span>` : '',
         timingBadgeHtml(r),
         r.humanEdited ? '<span class="badge badge-violet">Edited</span>' : '',
         r.reviewStatus === 'needs_review' ? '<span class="badge badge-rose">Needs review</span>' : '',
@@ -1699,7 +1908,7 @@
             <div class="tf-cell">
               <button type="button" class="row-switch" role="switch" aria-checked="${isEnabled ? 'true' : 'false'}"
                 aria-label="${isEnabled ? 'Disable row' : 'Enable row'}"
-                title="${isEnabled ? 'Enabled (included in Kodi filter & exports) — click to disable' : 'Disabled (excluded from Kodi filter & exports) — click to enable'}"
+                title="${isEnabled ? `Enabled in ${esc(scopeName)} — click to disable` : `Disabled in ${esc(scopeName)} — click to enable`}"
                 data-toggle-eid="${esc(r.id)}"></button>
               <div class="tf-body">
                 <div class="tf-clock">${esc(tf)}</div>
@@ -1722,7 +1931,7 @@
       const highlightRel = $('gd-flag-rel').checked;
 
       return (currentGuide.rows || []).filter(r => {
-        const isEnabled = r.enabled !== false;
+        const isEnabled = isRowEnabledInActiveView(r);
         if (enabledFilter === 'enabled' && !isEnabled) return false;
         if (enabledFilter === 'disabled' && isEnabled) return false;
         const cats = r.categories || [];
@@ -1738,6 +1947,31 @@
 
     async function toggleGuideRowEnabled(eventId, nextEnabled) {
       if (!currentGuide) return;
+      const activeCfg = getActiveConfig();
+      if (activeCfg) {
+        activeCfg.overrides = activeCfg.overrides || {};
+        const prevHad = Object.prototype.hasOwnProperty.call(activeCfg.overrides, eventId);
+        const prevVal = activeCfg.overrides[eventId];
+        activeCfg.overrides[eventId] = nextEnabled;
+        renderGuideTable();
+        try {
+          const res = await api(`/api/guides/${currentGuide.id}/configs/${encodeURIComponent(activeCfg.id)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ eventId, enabled: nextEnabled }),
+          });
+          currentGuide = res.guide;
+          renderConfigBar();
+          renderGuideTable();
+        } catch (e) {
+          if (prevHad) activeCfg.overrides[eventId] = prevVal;
+          else delete activeCfg.overrides[eventId];
+          renderConfigBar();
+          renderGuideTable();
+          toast(e.message, true);
+        }
+        return;
+      }
+
       const row = (currentGuide.rows || []).find(r => r.id === eventId);
       if (!row) return;
       const prev = row.enabled !== false;
@@ -1748,6 +1982,7 @@
           method: 'PUT',
           body: JSON.stringify({ enabled: nextEnabled }),
         });
+        renderConfigBar();
         renderGuideTable();
       } catch (e) {
         row.enabled = prev;
@@ -1758,10 +1993,24 @@
 
     async function toggleShownGuideRows(nextEnabled) {
       if (!currentGuide) return;
+      const activeCfg = getActiveConfig();
       const shown = getFilteredGuideRows();
-      const targetIds = shown.filter(r => (r.enabled !== false) !== nextEnabled).map(r => r.id);
+      const targetIds = shown.filter(r => isRowEnabledInActiveView(r) !== nextEnabled).map(r => r.id);
       if (!targetIds.length) {
         toast(nextEnabled ? 'All shown rows are already enabled' : 'All shown rows are already disabled');
+        return;
+      }
+      if (activeCfg) {
+        try {
+          const res = await api(`/api/guides/${currentGuide.id}/configs/${encodeURIComponent(activeCfg.id)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ eventIds: targetIds, enabled: nextEnabled }),
+          });
+          currentGuide = res.guide;
+          renderConfigBar();
+          renderGuideTable();
+          toast(`${nextEnabled ? 'Enabled' : 'Disabled'} ${targetIds.length} row(s) in "${activeCfg.name}"`);
+        } catch (e) { toast(e.message, true); }
         return;
       }
       const prevStates = Object.fromEntries(shown.map(r => [r.id, r.enabled !== false]));
@@ -1772,6 +2021,7 @@
           method: 'POST',
           body: JSON.stringify({ eventIds: targetIds, enabled: nextEnabled }),
         });
+        renderConfigBar();
         renderGuideTable();
         toast(`${nextEnabled ? 'Enabled' : 'Disabled'} ${targetIds.length} row(s)`);
       } catch (e) {
@@ -1784,10 +2034,11 @@
     function renderGuideTable() {
       if (!currentGuide) return;
       const allRows = currentGuide.rows || [];
-      const enabledTotal = allRows.filter(r => r.enabled !== false).length;
+      const enabledTotal = allRows.filter(r => isRowEnabledInActiveView(r)).length;
+      const activeCfg = getActiveConfig();
       const countEl = $('gd-enabled-count');
       if (countEl) {
-        countEl.textContent = `${enabledTotal} / ${allRows.length} enabled`;
+        countEl.textContent = `${enabledTotal} / ${allRows.length} enabled${activeCfg ? ` (${activeCfg.name})` : ''}`;
         countEl.className = 'badge ' + (enabledTotal === 0 && allRows.length ? 'badge-rose' : (enabledTotal < allRows.length ? 'badge-amber' : 'badge-teal'));
       }
 
@@ -1890,6 +2141,7 @@
       const revStr = tel.reviewer ? ` · Reviewer: ${tel.reviewer}` : '';
       $('gd-telemetry').textContent = `${g.sources?.length || 0} source(s)${revStr}${costStr} · Schema ${g.schemaVersion}`;
 
+      renderConfigBar();
       renderGuideTable();
     }
 
@@ -2415,16 +2667,116 @@
       toast('Content Guide deleted');
     });
 
-    // Publish Guide -> Kodi Filter Sheet Modal
-    $('gd-publish-btn').addEventListener('click', () => {
+    // Viewer Configurations UI Handlers
+    $('gd-new-config-btn')?.addEventListener('click', () => {
       if (!currentGuide) return;
-      $('pub-flag-rel').checked = $('gd-flag-rel').checked;
-      $('publish-modal').classList.add('open');
+      $('new-config-modal').classList.add('open');
     });
+    $('new-cfg-cancel')?.addEventListener('click', () => $('new-config-modal').classList.remove('open'));
+    $('new-config-modal')?.addEventListener('click', e => {
+      if (e.target === $('new-config-modal')) $('new-config-modal').classList.remove('open');
+    });
+    document.querySelectorAll('[data-cfg-preset]').forEach(btn => {
+      btn.addEventListener('click', () => createConfiguration({ preset: btn.dataset.cfgPreset }));
+    });
+    $('new-cfg-custom-btn')?.addEventListener('click', () => {
+      const name = $('new-cfg-name').value.trim();
+      if (!name) { toast('Enter a configuration name first', true); return; }
+      createConfiguration({ name, preset: 'custom' });
+    });
+    $('gd-cfg-dup-btn')?.addEventListener('click', () => {
+      const activeCfg = getActiveConfig();
+      if (!activeCfg) return;
+      const suggested = `${activeCfg.name} (Copy)`;
+      const name = prompt('Name for duplicated configuration:', suggested);
+      if (name && name.trim()) createConfiguration({ name: name.trim(), duplicateFromConfigId: activeCfg.id });
+    });
+    $('gd-cfg-rename-btn')?.addEventListener('click', async () => {
+      const activeCfg = getActiveConfig();
+      if (!currentGuide || !activeCfg) return;
+      const name = prompt('New name for this configuration:', activeCfg.name);
+      if (!name || !name.trim() || name.trim() === activeCfg.name) return;
+      try {
+        const res = await api(`/api/guides/${currentGuide.id}/configs/${encodeURIComponent(activeCfg.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ name: name.trim() }),
+        });
+        currentGuide = res.guide;
+        renderConfigBar();
+        renderGuideTable();
+        await refreshGuides(currentGuide.id);
+        toast(`Renamed to "${res.config.name}"`);
+      } catch (e) { toast(e.message, true); }
+    });
+    $('gd-cfg-delete-btn')?.addEventListener('click', async () => {
+      const activeCfg = getActiveConfig();
+      if (!currentGuide || !activeCfg || !confirm(`Delete configuration "${activeCfg.name}"? (Your Master Guide and any other configurations are untouched.)`)) return;
+      try {
+        const res = await api(`/api/guides/${currentGuide.id}/configs/${encodeURIComponent(activeCfg.id)}`, { method: 'DELETE' });
+        currentGuide = res.guide;
+        activeConfigId = null;
+        renderGuideDetail();
+        await refreshGuides(currentGuide.id);
+        toast(`Deleted "${activeCfg.name}"`);
+      } catch (e) { toast(e.message, true); }
+    });
+
+    function openPublishModal() {
+      if (!currentGuide) return;
+      const activeCfg = getActiveConfig();
+      if (activeCfg) {
+        $('pub-modal-title').textContent = activeCfg.publishedSheetId
+          ? `Sync "${activeCfg.name}" to Kodi (.mcf)`
+          : `Publish "${activeCfg.name}" to Kodi (.mcf)`;
+        $('pub-modal-sub').textContent = activeCfg.publishedSheetId
+          ? 'Updates the existing Kodi filter sheet for this configuration in place (no duplicate versions created).'
+          : 'Publishes this exact configuration as a selectable version in Umbrella Family on Kodi.';
+        $('pub-ver').value = activeCfg.name;
+        $('pub-ver').readOnly = true;
+        $('pub-rules-wrap').classList.add('hidden');
+        const sumEl = $('pub-config-summary');
+        sumEl.classList.remove('hidden');
+        sumEl.innerHTML =
+          `<strong>${esc(activeCfg.name)}</strong>: <strong>${activeCfg.enabledCount ?? 0}</strong> enabled row(s) ` +
+          `(${activeCfg.verifiedEnabledCount ?? 0} verified, ${activeCfg.approxEnabledCount ?? 0} approximate` +
+          `${activeCfg.untimedEnabledCount ? `, ${activeCfg.untimedEnabledCount} untimed omitted` : ''}).`;
+        $('pub-inc-approx').checked = (activeCfg.verifiedEnabledCount === 0 && (activeCfg.approxEnabledCount || 0) > 0);
+        $('pub-submit').textContent = activeCfg.publishedSheetId ? `Sync "${activeCfg.name}"` : `Publish "${activeCfg.name}"`;
+      } else {
+        $('pub-modal-title').textContent = 'Publish Age-Group Filter Sheet to Kodi (.mcf)';
+        $('pub-modal-sub').textContent = 'Creates a Kodi-ready MovieContentFilter 1.1.0 version from this canonical guide without altering underlying content intensities.';
+        $('pub-ver').readOnly = false;
+        $('pub-rules-wrap').classList.remove('hidden');
+        $('pub-config-summary').classList.add('hidden');
+        $('pub-flag-rel').checked = $('gd-flag-rel').checked;
+        $('pub-submit').textContent = 'Publish Filter Sheet';
+      }
+      $('publish-modal').classList.add('open');
+    }
+
+    // Publish Guide or Active Configuration -> Kodi Filter Sheet Modal
+    $('gd-publish-btn').addEventListener('click', openPublishModal);
+    $('gd-cfg-publish-btn')?.addEventListener('click', openPublishModal);
     $('pub-cancel').addEventListener('click', () => $('publish-modal').classList.remove('open'));
     $('pub-submit').addEventListener('click', async () => {
       if (!currentGuide) return;
+      const activeCfg = getActiveConfig();
       try {
+        if (activeCfg) {
+          const res = await api(`/api/guides/${currentGuide.id}/configs/${encodeURIComponent(activeCfg.id)}/publish`, {
+            method: 'POST',
+            body: JSON.stringify({
+              include_approximate: $('pub-inc-approx').checked,
+              preview_padding_seconds: Number($('pub-pad').value) || 0,
+            }),
+          });
+          currentGuide = res.guide;
+          $('publish-modal').classList.remove('open');
+          renderConfigBar();
+          await refreshLibrary(res.sheet.id);
+          toast(`${res.updated ? 'Updated' : 'Published'} "${res.sheet.version_label}" for Kodi (.mcf ready!)`);
+          return;
+        }
         const created = await api(`/api/guides/${currentGuide.id}/publish-filter`, {
           method: 'POST',
           body: JSON.stringify({

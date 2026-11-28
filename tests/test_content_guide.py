@@ -601,6 +601,54 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         reenabled = next(r for r in batch_res['rows'] if r['id'] == scene_row['id'])
         self.assertTrue(reenabled['enabled'])
 
+        # 8b. Multiple Configurations (Kids 8+ and Teens 13+) on the SAME film!
+        code, c8_res = self._req('POST', '/api/guides/%s/configs' % gid, {'preset': 'kids_8'})
+        self.assertEqual(code, 201)
+        c8 = c8_res['config']
+        self.assertEqual(c8['name'], 'Kids (8+)')
+        self.assertEqual(c8['syncStatus'], 'draft')
+
+        code, c13_res = self._req('POST', '/api/guides/%s/configs' % gid, {'preset': 'teens_13'})
+        self.assertEqual(code, 201)
+        c13 = c13_res['config']
+        self.assertEqual(c13['name'], 'Teens (13+)')
+        # Teens 13+ should enable strictly fewer rows than Kids 8+ (skips mild/moderate rows)
+        self.assertLessEqual(c13['enabledCount'], c8['enabledCount'])
+
+        # Toggle off the nudity scene in Teens 13+ ONLY — Kids 8+ must remain unaffected!
+        code, c13_upd = self._req('PUT', '/api/guides/%s/configs/%s' % (gid, c13['id']), {
+            'eventId': scene_row['id'], 'enabled': False,
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(c13_upd['config']['enabledCount'], c13['enabledCount'] - 1)
+        # Export ?config= for Teens 13+ omits nudity; Kids 8+ still includes nudity!
+        code, csv_c13 = self._req('GET', '/api/guides/%s.csv?config=%s' % (gid, c13['id']))
+        self.assertEqual(code, 200)
+        self.assertIn('# Configuration: Teens (13+)', csv_c13)
+        self.assertNotIn('Jack sketches Rose on sofa', csv_c13)
+        code, csv_c8 = self._req('GET', '/api/guides/%s.csv?config=%s' % (gid, c8['id']))
+        self.assertEqual(code, 200)
+        self.assertIn('Jack sketches Rose on sofa', csv_c8)
+
+        # Publish BOTH Kids 8+ and Teens 13+ to Kodi, then re-publish Kids 8+ -> updates IN PLACE (no duplicate!)
+        code, pub8 = self._req('POST', '/api/guides/%s/configs/%s/publish' % (gid, c8['id']), {'include_approximate': False})
+        self.assertEqual(code, 201)
+        self.assertFalse(pub8['updated'])
+        self.assertEqual(pub8['config']['syncStatus'], 'synced')
+        sheet8_id = pub8['sheet']['id']
+
+        code, pub13 = self._req('POST', '/api/guides/%s/configs/%s/publish' % (gid, c13['id']), {'include_approximate': False})
+        self.assertEqual(code, 201)
+        self.assertNotEqual(pub13['sheet']['id'], sheet8_id)
+
+        # Modify Kids 8+ and re-publish -> MUST update sheet8_id in place!
+        self._req('PUT', '/api/guides/%s/configs/%s' % (gid, c8['id']), {'name': 'Kids (8+ Custom)'})
+        code, pub8_again = self._req('POST', '/api/guides/%s/configs/%s/publish' % (gid, c8['id']), {'include_approximate': False})
+        self.assertEqual(code, 200)
+        self.assertTrue(pub8_again['updated'])
+        self.assertEqual(pub8_again['sheet']['id'], sheet8_id)
+        self.assertEqual(pub8_again['sheet']['version_label'], 'Kids (8+ Custom)')
+
         # 9. Verify Kodi's Review family filters displays HH:MM:SS + scene description!
         self.player.imdb = 'tt0120338'
         self.player.name = 'Titanic (1997)'

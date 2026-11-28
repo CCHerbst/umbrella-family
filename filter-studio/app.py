@@ -34,12 +34,14 @@ from evidence import discover_editions, imdb_autocomplete, resolve_media_identit
 from formats import export_edl, export_mcf, export_skp, parse_pasted_table
 from guide_schema import (
     ALL_CATEGORIES,
+    CONFIG_PRESETS,
     INTENSITIES,
     INTENSITY_LABELS,
     LANGUAGE_CATEGORIES,
     RUBRIC_VERSION,
     SCHEMA_VERSION,
     VISUAL_CATEGORIES,
+    config_to_filter_sheet_payload,
     export_guide_csv,
     export_guide_markdown,
     guide_to_filter_sheet_payload,
@@ -256,15 +258,34 @@ def make_handler(
                 if not guide:
                     self._send_json(404, {'error': 'Content guide not found'})
                     return
+                cfg_id = (qs.get('config') or [None])[0]
+                cfg_obj = store.get_config(gid, cfg_id, guide=guide) if cfg_id else None
                 slug = re.sub(r'[^a-zA-Z0-9._-]+', '_', guide['media']['title']).strip('_') or gid
+                if cfg_obj:
+                    cfg_slug = re.sub(r'[^a-zA-Z0-9._-]+', '_', cfg_obj['name']).strip('_')
+                    if cfg_slug:
+                        slug = '%s_%s' % (slug, cfg_slug)
                 if ext == 'csv':
-                    content = export_guide_csv(guide)
+                    content = export_guide_csv(guide, config=cfg_obj)
                     mime = 'text/csv; charset=utf-8'
                 else:
-                    content = export_guide_markdown(guide)
+                    content = export_guide_markdown(guide, config=cfg_obj)
                     mime = 'text/markdown; charset=utf-8'
                 self._send(200, content, mime, {
                     'Content-Disposition': 'attachment; filename="%s_content_guide.%s"' % (slug, ext),
+                })
+                return
+
+            m_cfgs = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/configs', path)
+            if m_cfgs:
+                gid = m_cfgs.group(1)
+                guide = store.get_guide(gid)
+                if not guide:
+                    self._send_json(404, {'error': 'Content guide not found'})
+                    return
+                self._send_json(200, {
+                    'configs': guide.get('configs') or [],
+                    'presets': list(CONFIG_PRESETS.values()),
                 })
                 return
 
@@ -374,6 +395,63 @@ def make_handler(
                 self._send_json(200, {'cancelled': ok, 'id': m_cancel.group(1)})
                 return
 
+            m_cfg_create = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/configs', path)
+            if m_cfg_create:
+                gid = m_cfg_create.group(1)
+                guide = store.get_guide(gid)
+                if not guide:
+                    self._send_json(404, {'error': 'Content guide not found'})
+                    return
+                try:
+                    created_cfg = store.create_config(
+                        gid,
+                        name=payload.get('name'),
+                        preset=payload.get('preset') or 'custom',
+                        rules=payload.get('rules'),
+                        overrides=payload.get('overrides'),
+                        duplicate_from=payload.get('duplicateFromConfigId'),
+                    )
+                    updated_guide = store.get_guide(gid)
+                    self._send_json(201, {
+                        'config': store.get_config(gid, created_cfg['id'], guide=updated_guide),
+                        'guide': updated_guide,
+                    })
+                except ValueError as exc:
+                    self._send_json(422, {'error': str(exc)})
+                return
+
+            m_cfg_pub = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/configs/([a-zA-Z0-9_-]{4,64})/publish', path)
+            if m_cfg_pub:
+                gid, cid = m_cfg_pub.group(1), m_cfg_pub.group(2)
+                guide = store.get_guide(gid)
+                if not guide:
+                    self._send_json(404, {'error': 'Content guide not found'})
+                    return
+                cfg = store.get_config(gid, cid, guide=guide)
+                if not cfg:
+                    self._send_json(404, {'error': 'Configuration not found'})
+                    return
+                try:
+                    sheet_payload = config_to_filter_sheet_payload(guide, cfg, options=payload)
+                    existing_sheet_id = cfg.get('publishedSheetId')
+                    updated_existing = False
+                    if existing_sheet_id and store.get(existing_sheet_id):
+                        sheet = store.update(existing_sheet_id, sheet_payload)
+                        updated_existing = True
+                    else:
+                        sheet = store.create(sheet_payload)
+                    store.mark_config_published(gid, cid, sheet['id'])
+                    updated_guide = store.get_guide(gid)
+                    self._send_json(200 if updated_existing else 201, {
+                        'sheet': sheet,
+                        'updated': updated_existing,
+                        'config': store.get_config(gid, cid, guide=updated_guide),
+                        'guide': updated_guide,
+                    })
+                except ValueError as exc:
+                    self._send_json(422, {'error': str(exc)})
+                return
+
             m_pub = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/publish-filter', path)
             if m_pub:
                 guide = store.get_guide(m_pub.group(1))
@@ -443,6 +521,43 @@ def make_handler(
                 self._send_json(400, {'error': 'Invalid JSON body'})
                 return
 
+            # Viewer Configuration update (rename, rules, single or batch row toggle)
+            m_cfg_put = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/configs/([a-zA-Z0-9_-]{4,64})', path)
+            if m_cfg_put:
+                gid, cid = m_cfg_put.group(1), m_cfg_put.group(2)
+                guide = store.get_guide(gid)
+                if not guide:
+                    self._send_json(404, {'error': 'Content guide not found'})
+                    return
+                overrides_patch = {}
+                if 'eventId' in payload and 'enabled' in payload:
+                    overrides_patch[str(payload['eventId'])] = bool(payload['enabled'])
+                if isinstance(payload.get('eventIds'), list) and 'enabled' in payload:
+                    for eid in payload['eventIds']:
+                        overrides_patch[str(eid)] = bool(payload['enabled'])
+                if isinstance(payload.get('overrides'), dict):
+                    overrides_patch.update(payload['overrides'])
+                try:
+                    updated_cfg = store.update_config(
+                        gid,
+                        cid,
+                        name=payload.get('name'),
+                        rules=payload.get('rules'),
+                        overrides_patch=overrides_patch or None,
+                        reset_overrides=bool(payload.get('resetOverrides', False)),
+                    )
+                    if not updated_cfg:
+                        self._send_json(404, {'error': 'Configuration not found'})
+                        return
+                    updated_guide = store.get_guide(gid)
+                    self._send_json(200, {
+                        'config': store.get_config(gid, cid, guide=updated_guide),
+                        'guide': updated_guide,
+                    })
+                except ValueError as exc:
+                    self._send_json(422, {'error': str(exc)})
+                return
+
             # Human revision endpoint (persists corrections across AI regenerations!)
             m_rev = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/events/([a-zA-Z0-9._-]{2,64})', path)
             if m_rev:
@@ -480,6 +595,16 @@ def make_handler(
 
         def do_DELETE(self):
             path = urlsplit(self.path).path
+            m_cfg_del = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/configs/([a-zA-Z0-9_-]{4,64})', path)
+            if m_cfg_del:
+                gid, cid = m_cfg_del.group(1), m_cfg_del.group(2)
+                if not store.delete_config(gid, cid):
+                    self._send_json(404, {'error': 'Configuration not found'})
+                    return
+                updated_guide = store.get_guide(gid)
+                self._send_json(200, {'deleted': True, 'id': cid, 'guide': updated_guide})
+                return
+
             m_guide = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})', path)
             if m_guide:
                 if not store.delete_guide(m_guide.group(1)):
