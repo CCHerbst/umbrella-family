@@ -444,7 +444,7 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
             return code, json.loads(raw)
 
     def test_async_generation_human_revision_persistence_exports_theme_and_kodi_review_hhmmss(self):
-        # 1. Config & Light/Dark theme UI present
+        # 1. Config, Light/Dark theme UI, logo & favicon assets present
         code, cfg = self._req('GET', '/api/config')
         self.assertEqual(code, 200)
         self.assertEqual(len(cfg['categories']), 19)
@@ -453,6 +453,16 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertIn('data-theme-opt="light"', html)
         self.assertIn('data-theme-opt="dark"', html)
         self.assertIn('typesafe/jev-latest', html)
+        self.assertIn('/favicon.ico', html)
+        self.assertIn('/logo.png', html)
+        with urlopen(self.base + '/logo.png', timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get('Content-Type'), 'image/png')
+            self.assertTrue(resp.read(8).startswith(b'\x89PNG'))
+        with urlopen(self.base + '/favicon.ico', timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get('Content-Type'), 'image/x-icon')
+            self.assertGreater(len(resp.read()), 100)
 
         # 2. Submit async AI guide generation job with verified SRT transcript
         code, sub = self._req('POST', '/api/guides/generate', {

@@ -75,6 +75,16 @@ def make_handler(
     web_search_fn=None,
 ):
     index_html = (STATIC_DIR / 'index.html').read_bytes()
+    static_assets = {}
+    for asset_name, mime in (
+        ('logo.png', 'image/png'),
+        ('favicon-32.png', 'image/png'),
+        ('apple-touch-icon.png', 'image/png'),
+        ('favicon.ico', 'image/x-icon'),
+    ):
+        asset_path = STATIC_DIR / asset_name
+        if asset_path.is_file():
+            static_assets['/' + asset_name] = (asset_path.read_bytes(), mime)
     jobs = job_manager or GuideJobManager(store)
 
     class StudioHandler(BaseHTTPRequestHandler):
@@ -131,6 +141,11 @@ def make_handler(
 
             if path in ('/', '/index.html'):
                 self._send(200, index_html, 'text/html; charset=utf-8')
+                return
+
+            if path in static_assets:
+                body, mime = static_assets[path]
+                self._send(200, body, mime, {'Cache-Control': 'public, max-age=86400'})
                 return
 
             if path == '/health':
