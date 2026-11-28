@@ -199,11 +199,16 @@ class AuditOverlayTests(unittest.TestCase):
 class FamilySkinLayoutTests(unittest.TestCase):
     def test_controls_are_on_screen_with_packaged_rounded_textures(self):
         skin = ROOT / 'omega/plugin.video.umbrella/resources/skins/Default'
-        for name in ('family_audit.xml', 'family_playback.xml', 'family_reference.xml'):
+        for name in ('family_audit.xml', 'family_playback.xml', 'family_reference.xml', 'family_cleancut_picker.xml'):
             with self.subTest(layout=name):
+                raw_xml = (skin / '1080i' / name).read_text()
+                self.assertNotIn('00000000', raw_xml, 'colordiffuse=00000000 renders opaque white in Kodi')
+                self.assertNotIn('5EEAD4', raw_xml.upper(), 'Teal accent should use CleanCut deep blue')
                 tree = ET.parse(skin / '1080i' / name)
                 buttons = tree.findall('.//control[@type="button"]')
+                lists = tree.findall('.//control[@type="list"]')
                 ids = {button.get('id') for button in buttons}
+                focusable_ids = ids | {lst.get('id') for lst in lists if lst.get('id')}
                 self.assertEqual(len(ids), len(buttons))
                 for button in buttons:
                     x, y, w, h = (int(button.findtext(key)) for key in ('left', 'top', 'width', 'height'))
@@ -212,12 +217,17 @@ class FamilySkinLayoutTests(unittest.TestCase):
                     self.assertGreaterEqual(w, 200)
                     self.assertGreaterEqual(h, 46)
                     for direction in ('onleft', 'onright', 'onup', 'ondown'):
-                        self.assertIn(button.findtext(direction), ids)
+                        self.assertIn(button.findtext(direction), focusable_ids)
                     for field in ('texturefocus', 'texturenofocus'):
                         texture = button.find(field)
                         self.assertEqual(texture.get('border'), '16')
                         self.assertTrue((skin / 'media' / texture.text).is_file())
                     self.assertIsNotNone(button.find('disabledcolor'))
+                for prog in tree.findall('.//control[@type="progress"]'):
+                    for cap in ('lefttexture', 'righttexture', 'overlaytexture'):
+                        node = prog.find(cap)
+                        self.assertTrue(node is None or not (node.text or '').strip(),
+                                        'Progress %s must be empty to prevent Kodi 200px scaling bug' % cap)
                 for tag in ('texture', 'texturebg', 'midtexture', 'lefttexture', 'righttexture', 'overlaytexture'):
                     for tex in tree.findall('.//' + tag):
                         if tex.text and not tex.text.startswith('$INFO'):

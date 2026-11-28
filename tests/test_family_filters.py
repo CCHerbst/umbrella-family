@@ -1526,13 +1526,14 @@ class Packaging(unittest.TestCase):
         paths = ['resources/lib/modules/' + name + '.py' for name in
                  ('family_filters', 'family_filter_provider', 'family_filter_kodi', 'family_filter_status',
                   'family_filter_timing', 'family_filter_reference', 'family_filter_audit', 'family_filter_audit_ui', 'family_filter_playback_ui',
-                  'family_filter_videoskip', 'family_filter_alignment', 'family_filter_subtitles', 'family_filter_discovery',
+                  'family_filter_picker_ui', 'family_filter_videoskip', 'family_filter_alignment', 'family_filter_subtitles', 'family_filter_discovery',
                   'family_filter_sync', 'family_filter_audio', 'family_filter_custom', 'player', 'router', 'settings_backup')]
         paths += ['resources/lib/windows/' + name + '.py' for name in ('source_results', 'uncached_results')]
         paths += ['resources/lib/menus/navigator.py']
         paths += ['resources/skins/Default/1080i/' + name + '.xml' for name in ('source_results', 'uncached_results')]
         paths += ['resources/settings.xml', 'resources/language/resource.language.en_gb/strings.po']
-        paths += ['resources/skins/Default/1080i/family_reference.xml', 'resources/skins/Default/1080i/family_audit.xml', 'resources/skins/Default/1080i/family_playback.xml', 'service.py']
+        paths += ['resources/skins/Default/1080i/family_reference.xml', 'resources/skins/Default/1080i/family_audit.xml',
+                  'resources/skins/Default/1080i/family_playback.xml', 'resources/skins/Default/1080i/family_cleancut_picker.xml', 'service.py']
         for relative in paths:
             expected = (ROOT / 'omega/plugin.video.umbrella' / relative).read_bytes()
             for version in ('matrix', 'nexus', 'piers'):

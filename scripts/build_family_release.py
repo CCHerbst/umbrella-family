@@ -113,13 +113,12 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: upgraded the pre-playback Review family filters screen to display human-readable HH:MM:SS '
-        'time ranges alongside scene descriptions (instead of raw seconds only), and branded our self-hosted '
-        'filter server as CleanCut / CleanCut Studio — now featuring AI Content Guides (OpenRouter + optional '
-        'TypeSafe AI Jev + optional free TMDB key), hybrid 6-category language detection with contextual '
-        'disambiguation, SRT dialogue anchoring, persistent human corrections, and a Light/Dark/Auto theme '
-        'selector. Retains SETTINGS : Family, zero-account Auto-CC, return-to-Filters-menu error handling, '
-        'and Tier 1-3 alignment.' % beta)
+        'Beta %s: added a split-pane CleanCut version picker in Kodi with live category/intensity/scene previews '
+        'and side-by-side comparison, prioritized CleanCut first in the Kodi provider chooser when saved filters '
+        'exist (and listed it clearly as not enabled when none are available), fixed the opaque white progress-bar '
+        'overlay artifact in Kodi playback controls, and shifted Kodi Family overlays to CleanCut deep blue. '
+        'Pairs with CleanCut Studio multi-configuration profiles (e.g. Kids 8+ and Teens 13+ on one guide), '
+        '3-tier edition-aware subtitles, and Light/Dark dual-theme branding.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

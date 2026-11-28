@@ -28,6 +28,7 @@ from guide_schema import (
     RUBRIC_VERSION,
     SCHEMA_VERSION,
     VISUAL_CATEGORY_SET,
+    format_dialogue_excerpt_line,
     format_hms,
     format_time_frame,
     highest_intensity,
@@ -937,6 +938,31 @@ def generate_content_guide(
         except ValueError:
             continue
     reconciled_rows = reconcile_events(validated_rows)
+
+    # Attach timestamp-matched scene dialogue excerpts to visual/thematic rows when subtitles exist
+    if subtitle_records:
+        all_sub_cues = [c for rec in subtitle_records for c in (rec.get('cues') or [])]
+        if all_sub_cues:
+            for row in reconciled_rows:
+                if row.get('excerptLines') or row.get('startSeconds') is None:
+                    continue
+                s_start = float(row['startSeconds'])
+                s_end = float(row.get('endSeconds') or (s_start + 30.0))
+                window_cues = [
+                    c for c in all_sub_cues
+                    if float(c['endSeconds']) >= s_start - 5.0 and float(c['startSeconds']) <= s_end + 5.0
+                ]
+                if window_cues:
+                    row['excerptLines'] = [
+                        {
+                            'time': format_hms(int(round(float(c['startSeconds'])))),
+                            'textMasked': format_dialogue_excerpt_line(c.get('text', ''), reveal_non_slurs=False),
+                            'textRevealed': format_dialogue_excerpt_line(c.get('text', ''), reveal_non_slurs=True),
+                            'isMatch': False,
+                        }
+                        for c in window_cues[:4]
+                        if (c.get('text') or '').strip()
+                    ]
 
     # --- Stage F: Independent Review (Jev preferred, OpenRouter secondary reviewer fallback) ---
     _stage('checking_results')

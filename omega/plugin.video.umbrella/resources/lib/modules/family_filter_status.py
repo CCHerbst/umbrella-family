@@ -27,7 +27,9 @@ class SourceStatus:
         self.started = False
         self.thread = None
         self.video_thread = None
+        self.custom_thread = None
         self.video_result = None
+        self.custom_text = ''
         self.clean_text = 'CleanStream: not checked'
         self.video_text = 'VideoSkip: not checked'
         self.enabled = control.setting('family.show_status') != 'false'
@@ -42,7 +44,8 @@ class SourceStatus:
                     pass  # A closed UI must never interrupt source selection.
 
     def _render(self):
-        self._publish(self.clean_text + ' | ' + self.video_text +
+        parts = [p for p in (self.custom_text, self.clean_text, self.video_text) if p]
+        self._publish(' | '.join(parts) +
                       ' | timing unverified' + (' (filtering off)' if not self.filtering else ''))
 
     def start(self):
@@ -56,6 +59,24 @@ class SourceStatus:
             media_type = self.metadata.get('mediatype')
             is_episode = self.metadata.get('episode') not in (None, '', 'None')
             imdb = str(self.metadata.get('imdb') or '')
+            custom_server = (control.setting('family.custom_server') or '').strip()
+            lookup_custom = False
+            custom_args = None
+            if custom_server and re.fullmatch(r'tt\d{7,10}', imdb):
+                if media_type == 'episode' or is_episode:
+                    try:
+                        from resources.lib.modules.family_filter_timing import episode_number
+                        s_num = episode_number(self.metadata.get('season'))
+                        e_num = episode_number(self.metadata.get('episode'), 1)
+                        custom_args = (custom_server, 'episode', imdb, s_num, e_num)
+                        self.custom_text = 'Checking CleanCut...'
+                        lookup_custom = True
+                    except FilterError:
+                        pass
+                elif media_type in (None, '', 'movie'):
+                    custom_args = (custom_server, 'movie', imdb, None, None)
+                    self.custom_text = 'Checking CleanCut...'
+                    lookup_custom = True
             lookup_clean = False
             if media_type in ('episode', 'tvshow', 'season') or is_episode:
                 self.clean_text = 'CleanStream: unsupported for episodes'
@@ -75,6 +96,10 @@ class SourceStatus:
                 subject = None
                 self.video_text = 'VideoSkip: exact-episode/title identity missing - not checked'
             self._render()
+            if lookup_custom:
+                self.custom_thread = Thread(target=self._lookup_custom, args=custom_args)
+                self.custom_thread.daemon = True
+                self.custom_thread.start()
             if lookup_clean:
                 self.thread = Thread(target=self._lookup, args=(imdb,))
                 self.thread.daemon = True
@@ -83,6 +108,27 @@ class SourceStatus:
                 self.video_thread = Thread(target=self._lookup_video, args=(subject,))
                 self.video_thread.daemon = True
                 self.video_thread.start()
+
+    def _lookup_custom(self, server, media_type, imdb, season, episode):
+        try:
+            xbmcvfs.mkdirs(control.dataPath)
+            from resources.lib.modules.family_filter_custom import check_custom_availability
+            state, items = check_custom_availability(
+                server, os.path.join(control.dataPath, 'family_filters.db'),
+                media_type, imdb, season=season, episode=episode, live=True)
+        except Exception:
+            state, items = 'unavailable', []
+        with self.lock:
+            if self.closed:
+                return
+            if state == 'available':
+                n = len(items)
+                self.custom_text = 'CleanCut: %d %s available' % (n, 'version' if n == 1 else 'versions')
+            elif state == 'missing':
+                self.custom_text = 'CleanCut: none saved'
+            else:
+                self.custom_text = 'CleanCut: unavailable'
+            self._render()
 
     def _lookup(self, imdb):
         try:

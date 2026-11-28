@@ -18,29 +18,29 @@
                 <effect type="fade" start="100" end="0" time="160"/>
                 <effect type="slide" start="0,0" end="0,24" time="160" tween="cubic" easing="in"/>
             </animation>
-            <!-- Soft drop shadow, 1px luminous glass rim, and frosted obsidian surface. -->
+            <!-- Soft drop shadow, subtle sapphire glass rim, and frosted midnight-navy surface. -->
             <control type="image">
                 <left>116</left><top>674</top><width>1688</width><height>382</height>
                 <texture border="24" colordiffuse="AA000000">common/shadow-24.png</texture>
             </control>
             <control type="image">
                 <left>139</left><top>695</top><width>1642</width><height>340</height>
-                <texture border="16" colordiffuse="2BFFFFFF">common/umbdialog.png</texture>
+                <texture border="16" colordiffuse="3A60A5FA">common/umbdialog.png</texture>
             </control>
             <control type="image">
                 <left>140</left><top>696</top><width>1640</width><height>338</height>
-                <texture border="16" colordiffuse="F00D1520">common/umbdialog.png</texture>
+                <texture border="16" colordiffuse="F20A1222">common/umbdialog.png</texture>
             </control>
-            <!-- Dynamic status badge pill: luminous teal when filtering ON, amber when OFF / UNFILTERED. -->
+            <!-- Dynamic status badge pill: CleanCut deep blue when filtering ON, amber when OFF / UNFILTERED. -->
             <control type="group">
                 <visible>!String.IsEqual(Window().Property(family.playback.mode),off)</visible>
                 <control type="image">
                     <left>172</left><top>718</top><width>346</width><height>38</height>
-                    <texture border="16" colordiffuse="245EEAD4">common/umbdialog.png</texture>
+                    <texture border="16" colordiffuse="382563EB">common/umbdialog.png</texture>
                 </control>
                 <control type="label">
                     <left>172</left><top>718</top><width>346</width><height>38</height>
-                    <font>font12</font><textcolor>FF5EEAD4</textcolor><align>center</align><aligny>center</aligny>
+                    <font>font12</font><textcolor>FF93C5FD</textcolor><align>center</align><aligny>center</aligny>
                     <label>[B]FAMILY FILTERS ON[/B]</label>
                 </control>
             </control>
@@ -48,11 +48,11 @@
                 <visible>String.IsEqual(Window().Property(family.playback.mode),off)</visible>
                 <control type="image">
                     <left>172</left><top>718</top><width>346</width><height>38</height>
-                    <texture border="16" colordiffuse="28F5C469">common/umbdialog.png</texture>
+                    <texture border="16" colordiffuse="2EF59E0B">common/umbdialog.png</texture>
                 </control>
                 <control type="label">
                     <left>172</left><top>718</top><width>346</width><height>38</height>
-                    <font>font12</font><textcolor>FFF5C469</textcolor><align>center</align><aligny>center</aligny>
+                    <font>font12</font><textcolor>FFFCD34D</textcolor><align>center</align><aligny>center</aligny>
                     <label>[B]FILTERS OFF · UNFILTERED[/B]</label>
                 </control>
             </control>
@@ -74,108 +74,108 @@
                 <font>font13</font><textcolor>FFF8FAFC</textcolor><aligny>center</aligny><scroll>true</scroll>
                 <label>$INFO[Window().Property(family.playback.status)]</label>
             </control>
-            <!-- Sleek playback progress track matching active mode color -->
+            <!-- Sleek playback progress track (empty left/right/overlay caps prevent Kodi 200px scaling artifacts) -->
             <control type="progress">
                 <visible>!String.IsEqual(Window().Property(family.playback.mode),off)</visible>
                 <left>172</left><top>802</top><width>1576</width><height>6</height>
                 <info>Player.Progress</info>
-                <texturebg border="3" colordiffuse="22FFFFFF">common/umbprogresswhitesmall.png</texturebg>
-                <lefttexture colordiffuse="00000000">common/umbwhite.png</lefttexture>
-                <midtexture border="3" colordiffuse="FF5EEAD4">common/umbprogresswhitesmall.png</midtexture>
-                <righttexture colordiffuse="00000000">common/umbwhite.png</righttexture>
-                <overlaytexture colordiffuse="00000000">common/umbwhite.png</overlaytexture>
+                <texturebg border="3" colordiffuse="26FFFFFF">common/umbprogresswhitesmall.png</texturebg>
+                <lefttexture />
+                <midtexture border="3" colordiffuse="FF3B82F6">common/umbprogresswhitesmall.png</midtexture>
+                <righttexture />
+                <overlaytexture />
             </control>
             <control type="progress">
                 <visible>String.IsEqual(Window().Property(family.playback.mode),off)</visible>
                 <left>172</left><top>802</top><width>1576</width><height>6</height>
                 <info>Player.Progress</info>
-                <texturebg border="3" colordiffuse="22FFFFFF">common/umbprogresswhitesmall.png</texturebg>
-                <lefttexture colordiffuse="00000000">common/umbwhite.png</lefttexture>
-                <midtexture border="3" colordiffuse="FFF5C469">common/umbprogresswhitesmall.png</midtexture>
-                <righttexture colordiffuse="00000000">common/umbwhite.png</righttexture>
-                <overlaytexture colordiffuse="00000000">common/umbwhite.png</overlaytexture>
+                <texturebg border="3" colordiffuse="26FFFFFF">common/umbprogresswhitesmall.png</texturebg>
+                <lefttexture />
+                <midtexture border="3" colordiffuse="FFF59E0B">common/umbprogresswhitesmall.png</midtexture>
+                <righttexture />
+                <overlaytexture />
             </control>
             <!-- Row 1: Primary transport controls -->
             <control type="button" id="100">
                 <left>172</left><top>822</top><width>376</width><height>56</height>
                 <font>font13</font><label>Play / pause</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFF8FAFC</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
+                <textcolor>FFF8FAFC</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="1CFFFFFF">common/umbdialog.png</texturenofocus>
                 <onleft>103</onleft><onright>101</onright><onup>105</onup><ondown>108</ondown>
             </control>
             <control type="button" id="101">
                 <left>572</left><top>822</top><width>376</width><height>56</height>
                 <font>font13</font><label>Back 10s</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFF8FAFC</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
+                <textcolor>FFF8FAFC</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="1CFFFFFF">common/umbdialog.png</texturenofocus>
                 <onleft>100</onleft><onright>102</onright><onup>105</onup><ondown>108</ondown>
             </control>
             <control type="button" id="102">
                 <left>972</left><top>822</top><width>376</width><height>56</height>
                 <font>font13</font><label>Forward 30s</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFF8FAFC</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
+                <textcolor>FFF8FAFC</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="1CFFFFFF">common/umbdialog.png</texturenofocus>
                 <onleft>101</onleft><onright>103</onright><onup>106</onup><ondown>109</ondown>
             </control>
             <control type="button" id="103">
                 <left>1372</left><top>822</top><width>376</width><height>56</height>
                 <font>font13</font><label>Next filter interval</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFF8FAFC</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
+                <textcolor>FFF8FAFC</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="1CFFFFFF">common/umbdialog.png</texturenofocus>
                 <onleft>102</onleft><onright>100</onright><onup>107</onup><ondown>104</ondown>
             </control>
             <!-- Row 2: Live mode switching and filter review -->
             <control type="button" id="108">
                 <left>172</left><top>892</top><width>509</width><height>52</height>
                 <font>font13</font><label>$INFO[Window().Property(family.playback.toggle)]</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFF5C469</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="1AF5C469">common/umbdialog.png</texturenofocus>
+                <textcolor>FFFCD34D</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF59E0B">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="1EF59E0B">common/umbdialog.png</texturenofocus>
                 <onleft>104</onleft><onright>109</onright><onup>100</onup><ondown>105</ondown>
             </control>
             <control type="button" id="109">
                 <left>705</left><top>892</top><width>510</width><height>52</height>
                 <font>font13</font><label>Parent Audit (unfiltered)</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFF5C469</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="1AF5C469">common/umbdialog.png</texturenofocus>
+                <textcolor>FFFCD34D</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF59E0B">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="1EF59E0B">common/umbdialog.png</texturenofocus>
                 <onleft>108</onleft><onright>104</onright><onup>102</onup><ondown>106</ondown>
             </control>
             <control type="button" id="104">
                 <left>1239</left><top>892</top><width>509</width><height>52</height>
                 <font>font13</font><label>Filter details / timing</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFE2E8F0</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="0DFFFFFF">common/umbdialog.png</texturenofocus>
+                <textcolor>FFBFDBFE</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="223B82F6">common/umbdialog.png</texturenofocus>
                 <onleft>109</onleft><onright>108</onright><onup>103</onup><ondown>107</ondown>
             </control>
             <!-- Row 3: Kodi OSD access, dismiss, and stop -->
             <control type="button" id="105">
                 <left>172</left><top>958</top><width>509</width><height>52</height>
                 <font>font13</font><label>Kodi controls</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFE2E8F0</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="0DFFFFFF">common/umbdialog.png</texturenofocus>
+                <textcolor>FFE2E8F0</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="14FFFFFF">common/umbdialog.png</texturenofocus>
                 <onleft>107</onleft><onright>106</onright><onup>108</onup><ondown>100</ondown>
             </control>
             <control type="button" id="106">
                 <left>705</left><top>958</top><width>510</width><height>52</height>
                 <font>font13</font><label>Hide controls</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFE2E8F0</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="0DFFFFFF">common/umbdialog.png</texturenofocus>
+                <textcolor>FFE2E8F0</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="14FFFFFF">common/umbdialog.png</texturenofocus>
                 <onleft>105</onleft><onright>107</onright><onup>109</onup><ondown>102</ondown>
             </control>
             <control type="button" id="107">
                 <left>1239</left><top>958</top><width>509</width><height>52</height>
                 <font>font13</font><label>Stop playback</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFFCA5A5</textcolor><focusedcolor>FF180B0B</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FFF87171">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="18F87171">common/umbdialog.png</texturenofocus>
+                <textcolor>FFFCA5A5</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFDC2626">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="1FEF4444">common/umbdialog.png</texturenofocus>
                 <onleft>106</onleft><onright>105</onright><onup>104</onup><ondown>103</ondown>
             </control>
         </control>

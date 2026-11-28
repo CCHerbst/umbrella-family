@@ -15,6 +15,8 @@ import time
 import uuid
 
 from formats import (
+    CATEGORY_DISPLAY_NAMES,
+    INTENSITY_RANK,
     MAX_SECONDS,
     TITANIC_STARTER,
     TITANIC_TEEN_STARTER,
@@ -243,6 +245,19 @@ class FilterStore:
             self.create(TITANIC_STARTER)
 
     # --- Filter Sheets CRUD (Kodi .mcf/.edl/.skp) ---
+    @staticmethod
+    def _merged_seconds(ranges):
+        ordered = sorted((float(a), float(b)) for a, b in ranges if float(b) > float(a))
+        if not ordered:
+            return 0.0
+        merged = [list(ordered[0])]
+        for start, end in ordered[1:]:
+            if start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        return round(sum(end - start for start, end in merged), 1)
+
     def _row_to_dict(self, row, include_segments=True):
         raw_segments = json.loads(row['segments_json'])
         segments = []
@@ -253,9 +268,53 @@ class FilterStore:
             if 'intensity' not in item:
                 item['intensity'] = normalize_intensity(item.get('severity') or 'moderate')
             segments.append(item)
-        enabled_count = sum(1 for s in segments if s.get('enabled', True))
-        skip_count = sum(1 for s in segments if s.get('enabled', True) and s.get('action') != 'mute')
-        mute_count = sum(1 for s in segments if s.get('enabled', True) and s.get('action') == 'mute')
+        enabled_segments = [s for s in segments if s.get('enabled', True)]
+        enabled_count = len(enabled_segments)
+        skip_segments = [s for s in enabled_segments if s.get('action') != 'mute']
+        mute_segments = [s for s in enabled_segments if s.get('action') == 'mute']
+        skip_count = len(skip_segments)
+        mute_count = len(mute_segments)
+        skip_seconds = self._merged_seconds([(s['start'], s['end']) for s in skip_segments])
+        mute_seconds = self._merged_seconds([(s['start'], s['end']) for s in mute_segments])
+
+        cat_counter = {}
+        int_counter = {}
+        ranks = []
+        for s in enabled_segments:
+            seen_labels = set()
+            for cat in s.get('categories') or ['other']:
+                label = CATEGORY_DISPLAY_NAMES.get(cat, str(cat).replace('_', ' ').title())
+                if label not in seen_labels:
+                    seen_labels.add(label)
+                    cat_counter[label] = cat_counter.get(label, 0) + 1
+            lvl = s.get('intensity') or 'moderate'
+            int_counter[lvl] = int_counter.get(lvl, 0) + 1
+            if lvl in INTENSITY_RANK:
+                ranks.append((INTENSITY_RANK[lvl], lvl))
+        category_counts = dict(sorted(cat_counter.items(), key=lambda kv: (-kv[1], kv[0])))
+        intensity_counts = {
+            lvl: int_counter[lvl]
+            for lvl in ('severe', 'very_high', 'high', 'moderate', 'low')
+            if int_counter.get(lvl)
+        }
+        max_intensity = max(ranks)[1] if ranks else ''
+        min_intensity = min(ranks)[1] if ranks else ''
+        sample_scenes = [
+            {
+                'start': float(s['start']),
+                'end': float(s['end']),
+                'action': 'mute' if s.get('action') == 'mute' else 'skip',
+                'categories': [
+                    CATEGORY_DISPLAY_NAMES.get(c, str(c).replace('_', ' ').title())
+                    for c in (s.get('categories') or ['other'])[:3]
+                ],
+                'intensity': s.get('intensity') or 'moderate',
+                'situation': str(s.get('situation') or '')[:90],
+                'reason': str(s.get('reason') or '')[:120],
+            }
+            for s in sorted(enabled_segments, key=lambda x: (float(x['start']), float(x['end'])))[:18]
+        ]
+
         out = {
             'id': row['id'],
             'title': row['title'],
@@ -270,10 +329,18 @@ class FilterStore:
             'notes': row['notes'],
             'reference_time': row['reference_time'],
             'reference_desc': row['reference_desc'],
+            'has_reference': row['reference_time'] is not None,
             'segment_count': enabled_count,
             'total_rows': len(segments),
             'skip_count': skip_count,
             'mute_count': mute_count,
+            'skip_seconds': skip_seconds,
+            'mute_seconds': mute_seconds,
+            'category_counts': category_counts,
+            'intensity_counts': intensity_counts,
+            'max_intensity': max_intensity,
+            'min_intensity': min_intensity,
+            'sample_scenes': sample_scenes,
             'created_at': row['created_at'],
             'updated_at': row['updated_at'],
             'mcf_url': '/api/filters/%s.mcf' % row['id'],

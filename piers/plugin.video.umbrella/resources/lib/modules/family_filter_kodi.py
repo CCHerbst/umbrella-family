@@ -341,10 +341,42 @@ def load_auto_cc(player, url, stream_info=None):
     return result
 
 
-def provider_choices(player, clean_state, video_state, audit=False):
-    """Show known results and make incomplete lookups explicit."""
-    choices = [('import', 'Import an EDL, VideoSkip or MCF file'),
-               ('subtitles', 'Silence words using SRT / WebVTT subtitles')]
+def _cleancut_choice_entry(custom_state, custom_items=None):
+    """Build the CleanCut provider choice entry and whether it should be prioritized first."""
+    items = custom_items if isinstance(custom_items, list) else []
+    if custom_state == 'available':
+        if len(items) == 1:
+            item = items[0]
+            ver = item.get('version_label') or item.get('edition') or 'Saved filter'
+            counts = '%d skip / %d mute' % (int(item.get('skip_count') or 0), int(item.get('mute_count') or 0))
+            label = 'CleanCut - %s (%s)' % (ver, counts)
+        elif len(items) > 1:
+            names = [it.get('version_label') or it.get('edition') or 'Version' for it in items[:3]]
+            more = (' +%d' % (len(items) - 3)) if len(items) > 3 else ''
+            label = 'CleanCut - %d versions available (%s%s)' % (len(items), ', '.join(names), more)
+        else:
+            label = 'CleanCut - load your saved filters (available)'
+        return True, ('custom_server', label)
+    if custom_state == 'missing':
+        return False, ('custom_server_disabled', '[COLOR FF888888]CleanCut (not enabled - no saved filters for this title)[/COLOR]')
+    if custom_state == 'unconfigured':
+        return False, ('custom_server_disabled', '[COLOR FF888888]CleanCut (not enabled - configure CleanCut Studio URL in Settings)[/COLOR]')
+    if custom_state == 'unavailable':
+        return False, ('custom_server', '[COLOR FF94A3B8]CleanCut (not enabled - server unreachable; select to retry)[/COLOR]')
+    return False, ('custom_server', 'CleanCut - load your saved filters')
+
+
+def provider_choices(player, clean_state, video_state, audit=False, custom_state=None, custom_items=None):
+    """Show known results, putting CleanCut first when available and listing it disabled otherwise."""
+    if custom_state is None:
+        custom_state = 'unknown' if (control.setting('family.custom_server') or '').strip() else 'unconfigured'
+    cleancut_first, cleancut_entry = _cleancut_choice_entry(custom_state, custom_items)
+
+    choices = []
+    if cleancut_first:
+        choices.append(cleancut_entry)
+    choices.extend([('import', 'Import an EDL, VideoSkip or MCF file'),
+                    ('subtitles', 'Silence words using SRT / WebVTT subtitles')])
     if player.media_type != 'episode' and control.setting('family.cleanstream') == 'true':
         if clean_state == 'available':
             choices.append(('cleanstream', 'CleanStream - review filters for this movie'))
@@ -355,13 +387,32 @@ def provider_choices(player, clean_state, video_state, audit=False):
         choices.append(('videoskip_online', 'VideoSkip - choose filters for this title'))
     elif video_state != 'missing':
         choices.append(('videoskip_online', 'VideoSkip - availability unknown; search or retry'))
-    if (control.setting('family.custom_server') or '').strip():
-        choices.append(('custom_server', 'CleanCut - load your saved filters'))
+    if not cleancut_first:
+        choices.append(cleancut_entry)
     choices.append(('auto_cc', 'Auto-CC word filter (embedded CC / hash-matched subtitles)'))
     choices.append(('edit_words', 'Edit words and phrases to silence'))
     if not audit:
         choices.append(('unfiltered', 'Play without filters (this playback only - UNFILTERED)'))
     return choices
+
+
+def cleancut_provider_state(player, live=True):
+    """Check CleanCut Studio availability for this movie/episode (uses short-lived cache)."""
+    server = (control.setting('family.custom_server') or '').strip()
+    if not server:
+        return 'unconfigured', []
+    from resources.lib.modules.family_filter_custom import check_custom_availability
+    cache_path = os.path.join(control.dataPath, 'family_filters.db')
+    if live:
+        try:
+            xbmcvfs.mkdirs(control.dataPath)
+        except Exception:
+            pass
+    is_episode = player.media_type == 'episode'
+    season = player.season if is_episode else None
+    episode = player.episode if is_episode else None
+    return check_custom_availability(server, cache_path, player.media_type, player.imdb,
+                                     season=season, episode=episode, live=live)
 
 
 def edit_subtitle_words():
@@ -458,9 +509,12 @@ def prepare(player, url):
         validate_identity('episode', player.imdb, season, episode, {}, release)
     control.homeWindow.clearProperty('umbrella.window_keep_alive')
     control.hide()
-    choices = provider_choices(player, *cached_provider_states(player), audit=bool(audit))
     preferred = {'1': 'cleanstream', '2': 'videoskip', '3': 'import', '4': 'subtitles',
                  '5': 'videoskip_online', '6': 'auto_cc', '7': 'custom_server'}.get(control.setting('family.preferred'))
+    custom_state, custom_items = (cleancut_provider_state(player, live=True)
+                                  if not preferred else (None, []))
+    choices = provider_choices(player, *cached_provider_states(player), audit=bool(audit),
+                               custom_state=custom_state, custom_items=custom_items)
     if preferred and preferred not in [key for key, _ in choices]:
         raise FilterError('The preferred provider is unavailable for this title. Choose Ask, VideoSkip or Import in Family Filters settings.')
     stream_info = None
@@ -484,6 +538,14 @@ def prepare(player, url):
         if not isinstance(selected, int) or selected < 0 or selected >= len(choices):
             raise FilterError('Filtering cancelled; playback was not started')
         provider = choices[selected][0]
+        if provider == 'custom_server_disabled':
+            if custom_state == 'unconfigured':
+                control.dialog.ok(HEADING, 'CleanCut is not enabled because no CleanCut Studio server URL is configured.\n\n'
+                                           'Add your CleanCut Studio URL in Settings > Family, or choose another filter option.')
+            else:
+                control.dialog.ok(HEADING, 'No saved CleanCut filters were found for %s.\n\n'
+                                           'Publish a version in CleanCut Studio, or choose another filter option.' % player.name)
+            continue
         if provider == 'edit_words':
             edit_subtitle_words()
             continue
@@ -497,19 +559,24 @@ def prepare(player, url):
                 return None
             continue
         try:
+            prefetched = custom_items if (provider == 'custom_server' and custom_state == 'available' and custom_items) else None
             return _prepare_provider(player, url, path, release, is_episode, season, episode,
-                                     episode_imdb, audit, provider, get_stream_info())
+                                     episode_imdb, audit, provider, get_stream_info(),
+                                     prefetched_custom=prefetched)
         except FilterError as exc:
             if control.monitor.abortRequested():
                 raise
             if not isinstance(exc, BackToChooser) and 'cancelled' not in str(exc).lower():
                 clean_msg = str(exc).replace('; playback was not started', '')
                 control.dialog.ok(HEADING, clean_msg + '\n\nReturning to Family Filters options.')
-            choices = provider_choices(player, *cached_provider_states(player), audit=bool(audit))
+            custom_state, custom_items = cleancut_provider_state(player, live=True)
+            choices = provider_choices(player, *cached_provider_states(player), audit=bool(audit),
+                                       custom_state=custom_state, custom_items=custom_items)
             continue
 
 
-def _prepare_provider(player, url, path, release, is_episode, season, episode, episode_imdb, audit, provider, stream_info):
+def _prepare_provider(player, url, path, release, is_episode, season, episode, episode_imdb, audit, provider, stream_info,
+                      prefetched_custom=None):
     choice = 1 if provider in ('subtitles', 'auto_cc') else 0
     if provider in ('import', 'videoskip'):
         filename = control.dialog.browseSingle(1, 'Choose a filter for ' + player.name, 'files',
@@ -524,7 +591,11 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
         data = browse(player)
     elif provider == 'custom_server':
         from resources.lib.modules.family_filter_custom import browse_custom
-        data = browse_custom(control.setting('family.custom_server'), player, control)
+        server = control.setting('family.custom_server')
+        if prefetched_custom is not None and getattr(browse_custom, '__name__', '') == 'browse_custom':
+            data = browse_custom(server, player, control, prefetched_items=prefetched_custom)
+        else:
+            data = browse_custom(server, player, control)
     elif provider == 'subtitles':
         data = load_subtitles(player, url, stream_info=stream_info)
     elif provider == 'auto_cc':

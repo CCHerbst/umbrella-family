@@ -237,6 +237,147 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
             custom.normalize_server_url('https://user:pass@example.com')
         self.assertEqual(custom.normalize_server_url('https://studio.up.railway.app/'), 'https://studio.up.railway.app')
 
+    def test_api_filters_returns_rich_summary_and_picker_formats_details_and_comparison(self):
+        from resources.lib.modules import family_filter_picker_ui as picker
+        items = custom.fetch_custom_list(self.base, 'movie', 'tt0120338', request=_local_req)
+        self.assertEqual(len(items), 2)
+        kids = next(it for it in items if 'Kids' in it['version_label'])
+        teens = next(it for it in items if 'Teens' in it['version_label'])
+        self.assertGreater(kids['skip_seconds'], teens['skip_seconds'])
+        self.assertIn('Nudity', kids['category_counts'])
+        self.assertEqual(teens['min_intensity'], 'very_high')
+        self.assertEqual(kids['min_intensity'], 'low')
+        self.assertGreaterEqual(len(kids['sample_scenes']), 5)
+
+        kids_data = picker.build_picker_item_data(kids)
+        teens_data = picker.build_picker_item_data(teens)
+        self.assertIn('13 skips', kids_data['skips_num'])
+        self.assertIn('removed', kids_data['skips_sub'])
+        self.assertIn('Broad', kids_data['range_sub'])
+        self.assertIn('Strongest', teens_data['range_sub'])
+        self.assertIn('Categories Covered:', kids_data['details'])
+        self.assertIn('00:09:45-00:11:30', kids_data['details'])
+
+        comparison = picker.format_comparison_text('Titanic (1997)', items)
+        self.assertIn('Kids (8+)', comparison)
+        self.assertIn('Teens (13+)', comparison)
+        self.assertIn('Categories:', comparison)
+
+        # Fallback dialog supports choosing "Compare all versions" then selecting index 1
+        self.control.dialog.select.side_effect = [2, 1]
+        chosen = picker.choose_cleancut_version('Titanic (1997)', items, self.control)
+        self.assertEqual(chosen['id'], items[1]['id'])
+        self.control.dialog.textviewer.assert_called_once()
+
+    def test_provider_ordering_puts_cleancut_first_when_available_and_disabled_when_missing(self):
+        # 1. Available CleanCut -> listed FIRST (index 0) with version summary
+        items = custom.fetch_custom_list(self.base, 'movie', 'tt0120338', request=_local_req)
+        choices = self.kodi.provider_choices(self.player, 'available', 'available',
+                                             custom_state='available', custom_items=items)
+        self.assertEqual(choices[0][0], 'custom_server')
+        self.assertIn('CleanCut', choices[0][1])
+        self.assertIn('2 versions available', choices[0][1])
+
+        # 2. Missing CleanCut for this title -> listed as not enabled (disabled key)
+        missing_choices = self.kodi.provider_choices(self.player, 'available', 'available',
+                                                     custom_state='missing', custom_items=[])
+        self.assertNotEqual(missing_choices[0][0], 'custom_server')
+        keys = [k for k, _ in missing_choices]
+        self.assertIn('custom_server_disabled', keys)
+        disabled_label = dict(missing_choices)['custom_server_disabled']
+        self.assertIn('not enabled', disabled_label)
+
+        # 3. Clicking disabled CleanCut in Ask mode shows explanation and returns to chooser
+        self.values['family.enabled'] = 'true'
+        self.values['family.preferred'] = '0'
+        self.values['family.custom_server'] = ''
+        default_choices = self.kodi.provider_choices(self.player, 'unknown', 'unknown')
+        disabled_idx = [k for k, _ in default_choices].index('custom_server_disabled')
+        self.control.dialog.select.side_effect = [disabled_idx, -1]
+        with self.assertRaisesRegex(f.FilterError, 'cancelled'):
+            self.kodi.prepare(self.player, 'https://cdn.example/movie.mkv')
+        self.control.dialog.ok.assert_called_once()
+        self.assertIn('not enabled', self.control.dialog.ok.call_args.args[1].lower())
+
+        # 4. In Ask mode with live server & matching title -> CleanCut appears FIRST and launches directly!
+        self.player.imdb = 'tt0120338'
+        self.player.name = 'Titanic (1997)'
+        self.values['family.custom_server'] = self.base
+        self.values['family.padding'] = '0'
+        self.control.dialog.ok.reset_mock()
+        self.control.dialog.select.reset_mock()
+        self.control.dialog.select.side_effect = [0, 0]  # 0 = CleanCut (first!), then 0 = first version
+        self.control.dialog.yesnocustom.return_value = 1
+        orig_check = custom.check_custom_availability
+        orig_browse = custom.browse_custom
+        with unittest.mock.patch('resources.lib.modules.family_filter_custom.check_custom_availability',
+                                 side_effect=lambda *a, **kw: orig_check(*a, request=_local_req, **kw)), \
+             unittest.mock.patch('resources.lib.modules.family_filter_custom.browse_custom',
+                                 side_effect=lambda *a, **kw: orig_browse(*a, request=_local_req, **kw)):
+            session = self.kodi.prepare(self.player, 'https://cdn.example/Titanic.1997.mkv')
+        self.assertIsNotNone(session)
+        first_menu_labels = self.control.dialog.select.call_args_list[0].args[1]
+        self.assertTrue(first_menu_labels[0].startswith('CleanCut - 2 versions available'))
+
+    def test_xml_picker_dialog_populates_listitems_and_handles_actions(self):
+        from resources.lib.modules import family_filter_picker_ui as picker
+        items = custom.fetch_custom_list(self.base, 'movie', 'tt0120338', request=_local_req)
+
+        class FakeListItem:
+            def __init__(self, label='', label2=''):
+                self.label, self.label2, self.props = label, label2, {}
+            def setProperty(self, k, v):
+                self.props[k] = v
+
+        class FakeListControl:
+            def __init__(self):
+                self.items = []
+                self.selected = 1
+            def reset(self):
+                self.items.clear()
+            def addItem(self, item):
+                self.items.append(item)
+            def getSelectedPosition(self):
+                return self.selected
+
+        created = []
+        class FakeWindowXMLDialog:
+            def __init__(self, xml, path, skin, res):
+                self.xml, self.path, self.skin, self.res = xml, path, skin, res
+                self.props = {}
+                self.list_ctrl = FakeListControl()
+                self.focused = None
+                self.closed = False
+                created.append(self)
+            def setProperty(self, k, v):
+                self.props[k] = v
+            def getControl(self, cid):
+                assert cid == 200
+                return self.list_ctrl
+            def setFocusId(self, cid):
+                self.focused = cid
+            def close(self):
+                self.closed = True
+            def doModal(self):
+                self.onInit()
+                self.onClick(101)  # Compare all versions
+                self.onClick(200)  # Select highlighted item (index 1)
+
+        fake_xbmcgui = type('FakeXbmcGui', (), {'WindowXMLDialog': FakeWindowXMLDialog, 'ListItem': FakeListItem})
+        self.control.addonId.return_value = 'plugin.video.umbrella'
+        self.control.addonPath.return_value = '/addons/plugin.video.umbrella'
+        with unittest.mock.patch.dict(sys.modules, {'xbmcgui': fake_xbmcgui}):
+            chosen = picker.choose_cleancut_version('Titanic (1997)', items, self.control)
+        self.assertEqual(chosen['id'], items[1]['id'])
+        self.assertEqual(len(created), 1)
+        win = created[0]
+        self.assertEqual(win.xml, 'family_cleancut_picker.xml')
+        self.assertEqual(win.focused, 200)
+        self.assertEqual(len(win.list_ctrl.items), 2)
+        self.assertIn('Categories Covered:', win.list_ctrl.items[0].props['cleancut.details'])
+        self.assertIn('removed', win.list_ctrl.items[0].props['cleancut.skips_sub'])
+        self.control.dialog.textviewer.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -168,11 +168,11 @@
         <control type="progress">
             <left>128</left><top>892</top><width>1664</width><height>4</height>
             <info>Player.Progress</info>
-            <texturebg border="2" colordiffuse="22FFFFFF">common/umbprogresswhitesmall.png</texturebg>
-            <lefttexture colordiffuse="00000000">common/umbwhite.png</lefttexture>
+            <texturebg border="2" colordiffuse="26FFFFFF">common/umbprogresswhitesmall.png</texturebg>
+            <lefttexture />
             <midtexture border="2" colordiffuse="FFF5C469">common/umbprogresswhitesmall.png</midtexture>
-            <righttexture colordiffuse="00000000">common/umbwhite.png</righttexture>
-            <overlaytexture colordiffuse="00000000">common/umbwhite.png</overlaytexture>
+            <righttexture />
+            <overlaytexture />
         </control>
         <!-- Row 1: Audit navigation -->
         <control type="button" id="100">
@@ -227,9 +227,9 @@
         <control type="button" id="112">
             <left>968</left><top>974</top><width>404</width><height>54</height>
             <font>font13</font><label>Enable reviewed filters</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-            <textcolor>FF5EEAD4</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-            <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-            <texturenofocus border="16" colordiffuse="1F5EEAD4">common/umbdialog.png</texturenofocus>
+            <textcolor>FF93C5FD</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="2E2563EB">common/umbdialog.png</texturenofocus>
             <onleft>113</onleft><onright>105</onright><onup>102</onup><ondown>102</ondown>
         </control>
         <control type="button" id="105">

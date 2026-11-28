@@ -33,7 +33,7 @@
             <!-- Header -->
             <control type="image">
                 <left>160</left><top>122</top><width>4</width><height>36</height>
-                <texture border="0" colordiffuse="FF5EEAD4">common/umbwhite.png</texture>
+                <texture border="0" colordiffuse="FF3B82F6">common/umbwhite.png</texture>
             </control>
             <control type="label">
                 <left>182</left><top>116</top><width>1578</width><height>48</height>
@@ -82,9 +82,9 @@
             <control type="button" id="100">
                 <left>1148</left><top>882</top><width>360</width><height>58</height>
                 <font>font13</font><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
-                <textcolor>FFF1F5F9</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
-                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
-                <texturenofocus border="16" colordiffuse="245EEAD4">common/umbdialog.png</texturenofocus>
+                <textcolor>FFBFDBFE</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="2E2563EB">common/umbdialog.png</texturenofocus>
                 <label>$INFO[Window().Property(family.reference.confirm)]</label>
                 <onleft>101</onleft><onright>101</onright><onup>100</onup><ondown>100</ondown>
             </control>

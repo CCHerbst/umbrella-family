@@ -534,10 +534,10 @@
       display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
       margin-bottom: 8px;
     }
-    .excerpt-list { display: flex; flex-direction: column; gap: 6px; }
+    .excerpt-list { display: flex; flex-direction: column; gap: 0; }
     .excerpt-line {
-      display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: baseline;
-      padding: 6px 9px; border-radius: 7px; font-size: 12.5px; line-height: 1.45;
+      display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: baseline;
+      padding: 2px 8px; border-radius: 5px; font-size: 12.5px; line-height: 1.35;
       color: var(--muted); background: transparent;
     }
     .excerpt-line.match {
@@ -608,7 +608,7 @@
     <div class="brand">
       <button type="button" class="sidebar-toggle-btn" id="sidebar-toggle-btn" title="Collapse or expand left library panel" aria-label="Toggle left panel">☰</button>
       <img class="brand-logo" id="brand-logo" src="/logo-light.png?v=3" alt="CleanCut Studio logo" width="34" height="34">
-      <span>CleanCut Studio <span class="brand-sub">by Umbrella Family</span></span>
+      <span>CleanCut Studio <span class="brand-sub">for Umbrella Family</span></span>
     </div>
 
     <div class="nav-tabs" role="tablist">
@@ -2196,23 +2196,16 @@
       return '';
     }
 
-    function fmtSourceSummaryHtml(summary, sourceClass) {
+    function fmtSourceSummaryHtml(summary, sourceClass, row) {
       const raw = String(summary || '').trim();
       if (!raw) return '';
-      // Gracefully format legacy cached raw SRT blobs into clean timestamped dialogue lines
+      // Never dump unrelated opening-of-movie SRT lines on every row for legacy cached guides.
       if (sourceClass === 'time_aligned_captions' && /\d{2}:\d{2}:\d{2}[.,]\d{3}\s*(?:-->|→)/.test(raw)) {
-        const parts = raw.split(/(?=(?:\b\d+\s+)?\d{2}:\d{2}:\d{2}[.,]\d{3}\s*(?:-->|→))/g);
-        const cleaned = [];
-        for (const p of parts) {
-          const m = p.match(/(?:\b\d+\s+)?(\d{2}:\d{2}:\d{2})[.,]\d{3}\s*(?:-->|→)\s*\d{2}:\d{2}:\d{2}[.,]\d{3}\s*([\s\S]*)/);
-          if (!m) continue;
-          const txt = m[2].trim();
-          if (!txt || /opensubtitles|subscene|www\.|\.com\b/i.test(txt)) continue;
-          cleaned.push(`<div class="excerpt-line"><span class="excerpt-time">${esc(m[1])}</span><span>${esc(txt)}</span></div>`);
+        const tf = row && row.timeFrame ? ` (${esc(row.timeFrame)})` : '';
+        if (row && row.excerptLines && row.excerptLines.length) {
+          return `<div class="evidence-summary">Time-aligned subtitle track used to verify dialogue and timestamps${tf}. Exact lines for this entry are shown above.</div>`;
         }
-        if (cleaned.length) {
-          return `<div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">Opening subtitle preview (click <strong>Regenerate</strong> to load exact matched scene excerpts):</div><div class="excerpt-list">${cleaned.slice(0, 4).join('')}</div>`;
-        }
+        return `<div class="evidence-summary">Time-aligned subtitle track used for this entry${tf}. Click <strong>Regenerate</strong> to attach the exact dialogue lines at this timestamp.</div>`;
       }
       return `<div class="evidence-summary">${esc(raw)}</div>`;
     }
@@ -2245,10 +2238,12 @@
       let excerptHtml = '';
       if (row.excerptLines && row.excerptLines.length) {
         const hasRevealable = row.excerptLines.some(l => l.textRevealed && l.textRevealed !== l.textMasked);
+        const hasMatched = row.excerptLines.some(l => l.isMatch);
+        const excerptHeading = hasMatched ? 'Matched Dialogue Excerpt' : 'Dialogue Around This Scene';
         excerptHtml = `
           <div class="excerpt-box">
             <div class="excerpt-head">
-              <strong style="font-size:13px;">Matched Dialogue Excerpt</strong>
+              <strong style="font-size:13px;">${excerptHeading}</strong>
               ${hasRevealable ? `<label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);cursor:pointer;"><input type="checkbox" id="dr-reveal-words"> Reveal masked words <span style="opacity:.75;">(slurs stay hidden)</span></label>` : ''}
             </div>
             <div class="excerpt-list" id="dr-excerpt-list">${renderExcerptLinesHtml(row.excerptLines, false)}</div>
@@ -2281,7 +2276,7 @@
               <span class="badge">Edition: ${esc(s.editionMatch)}</span>
               ${checkedDate ? `<span class="badge">Checked ${esc(checkedDate)}</span>` : ''}
             </div>
-            ${fmtSourceSummaryHtml(s.summary, s.sourceClass)}
+            ${fmtSourceSummaryHtml(s.summary, s.sourceClass, row)}
             ${linkHtml}
           </div>`;
       }).join('');

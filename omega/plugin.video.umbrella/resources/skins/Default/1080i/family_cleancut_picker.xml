@@ -1,0 +1,240 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<window type="dialog">
+    <defaultcontrol always="true">200</defaultcontrol>
+    <controls>
+        <!-- Dimmed modal backdrop -->
+        <control type="image">
+            <left>0</left><top>0</top><width>1920</width><height>1080</height>
+            <texture colordiffuse="D9060A10">common/umbwhite.png</texture>
+            <animation effect="fade" start="0" end="100" time="180">WindowOpen</animation>
+            <animation effect="fade" start="100" end="0" time="140">WindowClose</animation>
+        </control>
+        <control type="group">
+            <animation type="WindowOpen" reversible="false">
+                <effect type="fade" start="0" end="100" time="220"/>
+                <effect type="zoom" start="96" end="100" center="960,540" time="220" tween="cubic" easing="out"/>
+            </animation>
+            <animation type="WindowClose" reversible="false">
+                <effect type="fade" start="100" end="0" time="150"/>
+            </animation>
+            <!-- Drop shadow, sapphire glass rim, and deep midnight-navy surface -->
+            <control type="image">
+                <left>76</left><top>40</top><width>1768</width><height>1000</height>
+                <texture border="24" colordiffuse="CC000000">common/shadow-24.png</texture>
+            </control>
+            <control type="image">
+                <left>99</left><top>63</top><width>1722</width><height>954</height>
+                <texture border="16" colordiffuse="3A60A5FA">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <left>100</left><top>64</top><width>1720</width><height>952</height>
+                <texture border="16" colordiffuse="F40A1222">common/umbdialog.png</texture>
+            </control>
+            <!-- Header bar -->
+            <control type="image">
+                <left>132</left><top>94</top><width>4</width><height>40</height>
+                <texture border="0" colordiffuse="FF3B82F6">common/umbwhite.png</texture>
+            </control>
+            <control type="label">
+                <left>152</left><top>90</top><width>970</width><height>48</height>
+                <font>font13</font><textcolor>FFF8FAFC</textcolor><aligny>center</aligny><scroll>true</scroll>
+                <label>[B]$INFO[Window().Property(family.picker.heading)][/B]</label>
+            </control>
+            <control type="label">
+                <left>1140</left><top>90</top><width>648</width><height>48</height>
+                <font>font12</font><textcolor>FF93C5FD</textcolor><align>right</align><aligny>center</aligny>
+                <label>$INFO[Window().Property(family.picker.subtitle)]</label>
+            </control>
+            <control type="image">
+                <left>132</left><top>152</top><width>1656</width><height>1</height>
+                <texture border="0" colordiffuse="1EFFFFFF">common/umbwhite.png</texture>
+            </control>
+            <!-- Left pane: selectable CleanCut versions -->
+            <control type="label">
+                <left>132</left><top>168</top><width>540</width><height>28</height>
+                <font>font12</font><textcolor>FF93C5FD</textcolor><aligny>center</aligny>
+                <label>[B]SAVED VERSIONS[/B]</label>
+            </control>
+            <control type="list" id="200">
+                <left>132</left><top>204</top><width>540</width><height>638</height>
+                <onleft>102</onleft><onright>100</onright><onup>200</onup><ondown>200</ondown>
+                <orientation>vertical</orientation>
+                <scrolltime>160</scrolltime>
+                <itemlayout height="122" width="540">
+                    <control type="image">
+                        <left>0</left><top>0</top><width>540</width><height>110</height>
+                        <texture border="16" colordiffuse="14FFFFFF">common/umbdialog.png</texture>
+                    </control>
+                    <control type="label">
+                        <left>20</left><top>14</top><width>500</width><height>32</height>
+                        <font>font13</font><textcolor>FFF8FAFC</textcolor><aligny>center</aligny>
+                        <label>[B]$INFO[ListItem.Label][/B]</label>
+                    </control>
+                    <control type="label">
+                        <left>20</left><top>48</top><width>500</width><height>26</height>
+                        <font>font12</font><textcolor>FF93C5FD</textcolor><aligny>center</aligny>
+                        <label>$INFO[ListItem.Label2]</label>
+                    </control>
+                    <control type="label">
+                        <left>20</left><top>76</top><width>500</width><height>24</height>
+                        <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
+                        <label>$INFO[ListItem.Property(cleancut.card_sub)]</label>
+                    </control>
+                </itemlayout>
+                <focusedlayout height="122" width="540">
+                    <control type="image">
+                        <left>0</left><top>0</top><width>540</width><height>110</height>
+                        <texture border="16" colordiffuse="FF2563EB">common/umbdialog.png</texture>
+                    </control>
+                    <control type="image">
+                        <left>10</left><top>20</top><width>4</width><height>70</height>
+                        <texture border="0" colordiffuse="FFFFFFFF">common/umbwhite.png</texture>
+                    </control>
+                    <control type="label">
+                        <left>26</left><top>14</top><width>494</width><height>32</height>
+                        <font>font13</font><textcolor>FFFFFFFF</textcolor><aligny>center</aligny><scroll>true</scroll>
+                        <label>[B]$INFO[ListItem.Label][/B]</label>
+                    </control>
+                    <control type="label">
+                        <left>26</left><top>48</top><width>494</width><height>26</height>
+                        <font>font12</font><textcolor>FFDBEAFE</textcolor><aligny>center</aligny><scroll>true</scroll>
+                        <label>$INFO[ListItem.Label2]</label>
+                    </control>
+                    <control type="label">
+                        <left>26</left><top>76</top><width>494</width><height>24</height>
+                        <font>font12</font><textcolor>FFBFDBFE</textcolor><aligny>center</aligny><scroll>true</scroll>
+                        <label>$INFO[ListItem.Property(cleancut.card_sub)]</label>
+                    </control>
+                </focusedlayout>
+            </control>
+            <!-- Right pane: live breakdown of the highlighted version -->
+            <control type="label">
+                <left>696</left><top>168</top><width>1092</width><height>28</height>
+                <font>font12</font><textcolor>FF93C5FD</textcolor><aligny>center</aligny>
+                <label>[B]WHAT THIS VERSION INCLUDES[/B]</label>
+            </control>
+            <control type="image">
+                <left>695</left><top>203</top><width>1094</width><height>640</height>
+                <texture border="16" colordiffuse="2460A5FA">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <left>696</left><top>204</top><width>1092</width><height>638</height>
+                <texture border="16" colordiffuse="CC070D19">common/umbdialog.png</texture>
+            </control>
+            <!-- Highlighted version title & edition -->
+            <control type="label">
+                <left>724</left><top>218</top><width>1036</width><height>36</height>
+                <font>font13</font><textcolor>FFFFFFFF</textcolor><aligny>center</aligny><scroll>true</scroll>
+                <label>[B]$INFO[Container(200).ListItem.Label][/B]   [COLOR FF94A3B8]$INFO[Container(200).ListItem.Property(cleancut.meta)][/COLOR]</label>
+            </control>
+            <!-- 4 live summary stat pills -->
+            <control type="image">
+                <left>724</left><top>266</top><width>247</width><height>74</height>
+                <texture border="16" colordiffuse="282563EB">common/umbdialog.png</texture>
+            </control>
+            <control type="label">
+                <left>738</left><top>274</top><width>219</width><height>30</height>
+                <font>font13</font><textcolor>FF93C5FD</textcolor><aligny>center</aligny>
+                <label>[B]$INFO[Container(200).ListItem.Property(cleancut.skips_num)][/B]</label>
+            </control>
+            <control type="label">
+                <left>738</left><top>304</top><width>219</width><height>26</height>
+                <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny>
+                <label>$INFO[Container(200).ListItem.Property(cleancut.skips_sub)]</label>
+            </control>
+            <control type="image">
+                <left>987</left><top>266</top><width>247</width><height>74</height>
+                <texture border="16" colordiffuse="223B82F6">common/umbdialog.png</texture>
+            </control>
+            <control type="label">
+                <left>1001</left><top>274</top><width>219</width><height>30</height>
+                <font>font13</font><textcolor>FFBFDBFE</textcolor><aligny>center</aligny>
+                <label>[B]$INFO[Container(200).ListItem.Property(cleancut.mutes_num)][/B]</label>
+            </control>
+            <control type="label">
+                <left>1001</left><top>304</top><width>219</width><height>26</height>
+                <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny>
+                <label>$INFO[Container(200).ListItem.Property(cleancut.mutes_sub)]</label>
+            </control>
+            <control type="image">
+                <left>1250</left><top>266</top><width>247</width><height>74</height>
+                <texture border="16" colordiffuse="226366F1">common/umbdialog.png</texture>
+            </control>
+            <control type="label">
+                <left>1264</left><top>274</top><width>219</width><height>30</height>
+                <font>font13</font><textcolor>FFC7D2FE</textcolor><aligny>center</aligny><scroll>true</scroll>
+                <label>[B]$INFO[Container(200).ListItem.Property(cleancut.range_num)][/B]</label>
+            </control>
+            <control type="label">
+                <left>1264</left><top>304</top><width>219</width><height>26</height>
+                <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny><scroll>true</scroll>
+                <label>$INFO[Container(200).ListItem.Property(cleancut.range_sub)]</label>
+            </control>
+            <control type="image">
+                <visible>String.IsEqual(Container(200).ListItem.Property(cleancut.timing_ok),true)</visible>
+                <left>1513</left><top>266</top><width>247</width><height>74</height>
+                <texture border="16" colordiffuse="282563EB">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <visible>!String.IsEqual(Container(200).ListItem.Property(cleancut.timing_ok),true)</visible>
+                <left>1513</left><top>266</top><width>247</width><height>74</height>
+                <texture border="16" colordiffuse="24F59E0B">common/umbdialog.png</texture>
+            </control>
+            <control type="label">
+                <left>1527</left><top>274</top><width>219</width><height>30</height>
+                <font>font13</font><textcolor>FFF8FAFC</textcolor><aligny>center</aligny>
+                <label>[B]$INFO[Container(200).ListItem.Property(cleancut.timing_num)][/B]</label>
+            </control>
+            <control type="label">
+                <left>1527</left><top>304</top><width>219</width><height>26</height>
+                <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny><scroll>true</scroll>
+                <label>$INFO[Container(200).ListItem.Property(cleancut.timing_sub)]</label>
+            </control>
+            <!-- Divider and scrollable detailed breakdown -->
+            <control type="image">
+                <left>724</left><top>356</top><width>1036</width><height>1</height>
+                <texture border="0" colordiffuse="1AFFFFFF">common/umbwhite.png</texture>
+            </control>
+            <control type="textbox">
+                <left>724</left><top>370</top><width>1036</width><height>452</height>
+                <font>font12</font><textcolor>FFE2E8F0</textcolor>
+                <autoscroll delay="5000" time="1800" repeat="10000">true</autoscroll>
+                <label>$INFO[Container(200).ListItem.Property(cleancut.details)]</label>
+            </control>
+            <!-- Footer divider and action buttons -->
+            <control type="image">
+                <left>132</left><top>862</top><width>1656</width><height>1</height>
+                <texture border="0" colordiffuse="1EFFFFFF">common/umbwhite.png</texture>
+            </control>
+            <control type="label">
+                <left>132</left><top>896</top><width>620</width><height>44</height>
+                <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
+                <label>Press OK on a version to watch  ·  Right arrow for Compare</label>
+            </control>
+            <control type="button" id="100">
+                <left>772</left><top>888</top><width>376</width><height>58</height>
+                <font>font13</font><label>Watch selected version</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFBFDBFE</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="332563EB">common/umbdialog.png</texturenofocus>
+                <onleft>200</onleft><onright>101</onright><onup>200</onup><ondown>200</ondown>
+            </control>
+            <control type="button" id="101">
+                <left>1168</left><top>888</top><width>360</width><height>58</height>
+                <font>font13</font><label>Compare all versions</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFE2E8F0</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="1C3B82F6">common/umbdialog.png</texturenofocus>
+                <onleft>100</onleft><onright>102</onright><onup>200</onup><ondown>200</ondown>
+            </control>
+            <control type="button" id="102">
+                <left>1548</left><top>888</top><width>240</width><height>58</height>
+                <font>font13</font><label>Back</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFFCA5A5</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFDC2626">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="18F87171">common/umbdialog.png</texturenofocus>
+                <onleft>101</onleft><onright>200</onright><onup>200</onup><ondown>200</ondown>
+            </control>
+        </control>
+    </controls>
+</window>

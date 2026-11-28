@@ -4,9 +4,11 @@
 Never sends stream URLs, headers, signed tokens, or filenames — only title IMDb
 ID, media type, and exact season/episode numbers.
 """
+from contextlib import closing
 import hashlib
 import json
 import re
+import sqlite3
 import time
 from urllib.parse import urlencode, urlsplit
 
@@ -69,7 +71,97 @@ def _read_bounded(base_url, path, request=None, timeout=(3.5, 8.0)):
             session.close()
 
 
-def fetch_custom_list(base_url, media_type, imdb, season=None, episode=None, request=None):
+def _parse_summary_row(row, imdb, media_type, season=None, episode=None):
+    if not isinstance(row, dict):
+        return None
+    fid = str(row.get('id') or '')
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', fid):
+        return None
+    if str(row.get('imdb') or '').lower() != str(imdb).lower():
+        return None
+    if str(row.get('media_type') or 'movie').lower() != media_type:
+        return None
+    if media_type == 'episode':
+        try:
+            if (episode_number(row.get('season')) != episode_number(season) or
+                    episode_number(row.get('episode'), 1) != episode_number(episode, 1)):
+                return None
+        except FilterError:
+            return None
+
+    raw_cats = row.get('category_counts')
+    cat_counts = {}
+    if isinstance(raw_cats, dict):
+        for k, v in list(raw_cats.items())[:20]:
+            try:
+                cnt = int(v)
+            except (TypeError, ValueError):
+                continue
+            if cnt > 0:
+                cat_counts[_clean_display(k, 40)] = cnt
+
+    raw_ints = row.get('intensity_counts')
+    int_counts = {}
+    if isinstance(raw_ints, dict):
+        for k, v in list(raw_ints.items())[:10]:
+            try:
+                cnt = int(v)
+            except (TypeError, ValueError):
+                continue
+            if cnt > 0:
+                int_counts[_clean_display(k, 24).lower()] = cnt
+
+    sample_scenes = []
+    if isinstance(row.get('sample_scenes'), list):
+        for sc in row['sample_scenes'][:20]:
+            if not isinstance(sc, dict):
+                continue
+            try:
+                start_s = max(0.0, float(sc.get('start') or 0.0))
+                end_s = max(start_s, float(sc.get('end') or start_s))
+            except (TypeError, ValueError):
+                continue
+            sc_cats = [_clean_display(c, 32) for c in (sc.get('categories') or [])[:3]]
+            sample_scenes.append({
+                'start': start_s,
+                'end': end_s,
+                'action': 'mute' if sc.get('action') == 'mute' else 'skip',
+                'categories': [c for c in sc_cats if c],
+                'intensity': _clean_display(sc.get('intensity') or '', 20).lower(),
+                'situation': _clean_display(sc.get('situation') or '', 96),
+                'reason': _clean_display(sc.get('reason') or '', 120),
+            })
+
+    ref_time = row.get('reference_time')
+    try:
+        ref_time = float(ref_time) if ref_time is not None else None
+    except (TypeError, ValueError):
+        ref_time = None
+
+    return {
+        'id': fid,
+        'title': _clean_display(row.get('title') or imdb),
+        'version_label': _clean_display(row.get('version_label') or ''),
+        'edition': _clean_display(row.get('edition') or 'Standard Release'),
+        'author': _clean_display(row.get('author') or ''),
+        'notes': _clean_display(row.get('notes') or '', 240),
+        'skip_count': int(row.get('skip_count') or 0),
+        'mute_count': int(row.get('mute_count') or 0),
+        'segment_count': int(row.get('segment_count') or 0),
+        'skip_seconds': max(0.0, float(row.get('skip_seconds') or 0.0)),
+        'mute_seconds': max(0.0, float(row.get('mute_seconds') or 0.0)),
+        'category_counts': cat_counts,
+        'intensity_counts': int_counts,
+        'max_intensity': _clean_display(row.get('max_intensity') or '', 20).lower(),
+        'min_intensity': _clean_display(row.get('min_intensity') or '', 20).lower(),
+        'has_reference': bool(row.get('has_reference') or ref_time is not None),
+        'reference_time': ref_time,
+        'reference_desc': _clean_display(row.get('reference_desc') or '', 120),
+        'sample_scenes': sample_scenes,
+    }
+
+
+def fetch_custom_list(base_url, media_type, imdb, season=None, episode=None, request=None, timeout=(3.5, 8.0)):
     """Query CleanCut Studio for saved filters matching this title."""
     if not re.fullmatch(r'tt\d{7,10}', str(imdb or '')):
         raise FilterError('CleanCut lookup requires a valid IMDb ID')
@@ -79,7 +171,7 @@ def fetch_custom_list(base_url, media_type, imdb, season=None, episode=None, req
     if media_type == 'episode':
         params.append(('season', str(episode_number(season))))
         params.append(('episode', str(episode_number(episode, 1))))
-    raw = _read_bounded(base_url, '/api/filters?' + urlencode(params), request=request)
+    raw = _read_bounded(base_url, '/api/filters?' + urlencode(params), request=request, timeout=timeout)
     try:
         payload = json.loads(raw.decode('utf-8'))
     except (UnicodeError, ValueError):
@@ -89,34 +181,63 @@ def fetch_custom_list(base_url, media_type, imdb, season=None, episode=None, req
         raise FilterError('CleanCut Studio server returned an invalid filter list')
     result = []
     for row in items[:60]:
-        if not isinstance(row, dict):
-            continue
-        fid = str(row.get('id') or '')
-        if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', fid):
-            continue
-        if str(row.get('imdb') or '').lower() != str(imdb).lower():
-            continue
-        if str(row.get('media_type') or 'movie').lower() != media_type:
-            continue
-        if media_type == 'episode':
-            try:
-                if (episode_number(row.get('season')) != episode_number(season) or
-                        episode_number(row.get('episode'), 1) != episode_number(episode, 1)):
-                    continue
-            except FilterError:
-                continue
-        result.append({
-            'id': fid,
-            'title': _clean_display(row.get('title') or imdb),
-            'version_label': _clean_display(row.get('version_label') or ''),
-            'edition': _clean_display(row.get('edition') or 'Standard Release'),
-            'author': _clean_display(row.get('author') or ''),
-            'notes': _clean_display(row.get('notes') or '', 240),
-            'skip_count': int(row.get('skip_count') or 0),
-            'mute_count': int(row.get('mute_count') or 0),
-            'segment_count': int(row.get('segment_count') or 0),
-        })
+        parsed = _parse_summary_row(row, imdb, media_type, season=season, episode=episode)
+        if parsed is not None:
+            result.append(parsed)
     return result
+
+
+def check_custom_availability(base_url, cache_path, media_type, imdb, season=None, episode=None,
+                              request=None, live=True, timeout=(1.5, 3.0)):
+    """Check whether CleanCut Studio has filters for this title (short-lived SQLite cache)."""
+    raw_server = str(base_url or '').strip()
+    if not raw_server:
+        return ('unconfigured', [])
+    try:
+        server = normalize_server_url(raw_server)
+    except FilterError:
+        return ('unconfigured', [])
+    if media_type not in ('movie', 'episode') or not re.fullmatch(r'tt\d{7,10}', str(imdb or '')):
+        return ('missing', [])
+    ep_key = '%s:%s' % (episode_number(season), episode_number(episode, 1)) if media_type == 'episode' else ''
+    cache_key = '%s|%s|%s|%s' % (server, media_type, str(imdb).lower(), ep_key)
+    now = time.time()
+
+    if cache_path:
+        try:
+            with closing(sqlite3.connect('file:' + cache_path + '?mode=ro', uri=True, timeout=0.2)) as conn, conn as db:
+                row = db.execute('SELECT fetched, state, payload FROM cleancut_status WHERE key=?', (cache_key,)).fetchone()
+            if row:
+                fetched, state, payload_text = row
+                ttl = {'available': 60, 'missing': 45, 'unavailable': 20}.get(state, 0)
+                if 0 <= now - float(fetched) < ttl:
+                    cached_items = json.loads(payload_text) if payload_text else []
+                    if isinstance(cached_items, list):
+                        return (state, cached_items)
+        except (sqlite3.Error, ValueError, TypeError):
+            pass
+
+    if not live:
+        return ('unknown', [])
+
+    try:
+        items = fetch_custom_list(server, media_type, imdb, season=season, episode=episode,
+                                  request=request, timeout=timeout)
+        state = 'available' if items else 'missing'
+    except Exception:
+        items = []
+        state = 'unavailable'
+
+    if cache_path:
+        try:
+            with closing(sqlite3.connect(cache_path, timeout=0.5)) as conn, conn as db:
+                db.execute('CREATE TABLE IF NOT EXISTS cleancut_status (key TEXT PRIMARY KEY, fetched REAL, state TEXT, payload TEXT)')
+                db.execute('INSERT OR REPLACE INTO cleancut_status VALUES (?, ?, ?, ?)',
+                           (cache_key, now, state, json.dumps(items)))
+                db.execute('DELETE FROM cleancut_status WHERE fetched < ?', (now - 86400,))
+        except sqlite3.Error:
+            pass
+    return (state, items)
 
 
 def fetch_custom_mcf(base_url, filter_id, media_type, imdb, season=None, episode=None, episode_imdb='', request=None):
@@ -137,7 +258,7 @@ def fetch_custom_mcf(base_url, filter_id, media_type, imdb, season=None, episode
     return data
 
 
-def browse_custom(base_url, player, control, request=None):
+def browse_custom(base_url, player, control, request=None, prefetched_items=None):
     """Kodi UI flow: fetch matching filters from CleanCut Studio and download the chosen MCF."""
     server = normalize_server_url(base_url)
     is_episode = player.media_type == 'episode'
@@ -147,27 +268,22 @@ def browse_custom(base_url, player, control, request=None):
     episode_imdb = meta.get('episode_imdb', '') if isinstance(meta, dict) else ''
 
     progress = control.progressDialog
-    progress.create('CleanCut', 'Checking CleanCut Studio for saved filters...')
-    try:
-        items = fetch_custom_list(server, player.media_type, player.imdb, season, episode, request=request)
-    finally:
-        progress.close()
+    if prefetched_items is not None:
+        items = list(prefetched_items)
+    else:
+        progress.create('CleanCut', 'Checking CleanCut Studio for saved filters...')
+        try:
+            items = fetch_custom_list(server, player.media_type, player.imdb, season, episode, request=request)
+        finally:
+            progress.close()
     if not items:
         raise FilterError('No saved CleanCut filters found for ' + str(player.name))
 
     if len(items) == 1:
         chosen = items[0]
     else:
-        labels = []
-        for item in items:
-            counts = '%d skip / %d mute' % (item['skip_count'], item['mute_count'])
-            ver = (item['version_label'] + ' · ') if item.get('version_label') else ''
-            author = (' · ' + item['author']) if item['author'] else ''
-            labels.append('%s%s (%s%s)' % (ver, item['edition'], counts, author))
-        idx = control.dialog.select('Choose a CleanCut version', labels)
-        if type(idx) is not int or idx < 0 or idx >= len(items):
-            raise FilterError('CleanCut filter selection cancelled')
-        chosen = items[idx]
+        from resources.lib.modules.family_filter_picker_ui import choose_cleancut_version
+        chosen = choose_cleancut_version(str(player.name), items, control)
 
     progress.create('CleanCut', 'Downloading CleanCut filter...')
     try:
