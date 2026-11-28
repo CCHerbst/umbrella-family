@@ -1,40 +1,94 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Umbrella Family · Filter Studio</title>
+  <title>CleanCut Studio · AI Content Guides &amp; Filters</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
-    :root {
+    :root, [data-theme="dark"] {
+      color-scheme: dark;
       --bg: #080d14;
       --bg-glow-1: rgba(94, 234, 212, 0.09);
       --bg-glow-2: rgba(245, 196, 105, 0.06);
-      --surface: rgba(15, 23, 36, 0.88);
+      --topbar-bg: rgba(8, 13, 20, 0.90);
+      --sidebar-bg: rgba(11, 18, 28, 0.72);
+      --surface: rgba(15, 23, 36, 0.90);
       --surface-solid: #101927;
       --surface-2: rgba(255, 255, 255, 0.035);
-      --surface-3: rgba(255, 255, 255, 0.065);
+      --surface-3: rgba(255, 255, 255, 0.07);
+      --input-bg: rgba(8, 13, 20, 0.76);
+      --code-bg: #070b11;
       --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.16);
+      --border-strong: rgba(255, 255, 255, 0.17);
       --ink: #f1f5f9;
       --muted: #94a3b8;
       --dim: #64748b;
-      --teal: #5eead4;
-      --teal-ink: #06131a;
-      --teal-soft: rgba(94, 234, 212, 0.12);
+      --accent: #5eead4;
+      --accent-hover: #7bf0de;
+      --accent-ink: #06131a;
+      --accent-soft: rgba(94, 234, 212, 0.13);
       --amber: #f5c469;
-      --amber-soft: rgba(245, 196, 105, 0.12);
+      --amber-soft: rgba(245, 196, 105, 0.14);
       --orange: #fb923c;
+      --orange-soft: rgba(251, 146, 60, 0.16);
       --rose: #fb7185;
-      --rose-soft: rgba(251, 113, 133, 0.14);
+      --rose-soft: rgba(251, 113, 133, 0.15);
       --crimson: #f43f5e;
       --sky: #38bdf8;
       --sky-soft: rgba(56, 189, 248, 0.14);
+      --violet: #a78bfa;
+      --violet-soft: rgba(167, 139, 250, 0.15);
+      --shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+      --backdrop: rgba(4, 8, 14, 0.78);
+      --toast-bg: #10242c;
+      --toast-err-bg: #2c121b;
       --radius: 14px;
       --radius-sm: 9px;
     }
+
+    [data-theme="light"] {
+      color-scheme: light;
+      --bg: #f4f7fb;
+      --bg-glow-1: rgba(13, 148, 136, 0.08);
+      --bg-glow-2: rgba(217, 119, 6, 0.06);
+      --topbar-bg: rgba(255, 255, 255, 0.92);
+      --sidebar-bg: rgba(255, 255, 255, 0.85);
+      --surface: #ffffff;
+      --surface-solid: #ffffff;
+      --surface-2: #f8fafc;
+      --surface-3: #eef2f7;
+      --input-bg: #ffffff;
+      --code-bg: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --ink: #0f172a;
+      --muted: #475569;
+      --dim: #64748b;
+      --accent: #0d9488;
+      --accent-hover: #0f766e;
+      --accent-ink: #ffffff;
+      --accent-soft: rgba(13, 148, 136, 0.11);
+      --amber: #b45309;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --orange: #c2410c;
+      --orange-soft: rgba(234, 88, 12, 0.12);
+      --rose: #be123c;
+      --rose-soft: rgba(225, 29, 72, 0.10);
+      --crimson: #be123c;
+      --sky: #0369a1;
+      --sky-soft: rgba(2, 132, 199, 0.11);
+      --violet: #6d28d9;
+      --violet-soft: rgba(109, 40, 217, 0.10);
+      --shadow: 0 14px 36px rgba(15, 23, 42, 0.12);
+      --backdrop: rgba(15, 23, 42, 0.45);
+      --toast-bg: #0f172a;
+      --toast-err-bg: #9f1239;
+    }
+    [data-theme="light"] .toast { color: #ffffff; }
+
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -47,73 +101,88 @@
         var(--bg);
       -webkit-font-smoothing: antialiased;
     }
-    a { color: var(--teal); text-decoration: none; }
+    a { color: var(--accent); text-decoration: none; }
     button, input, select, textarea { font: inherit; color: inherit; }
 
     .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 30;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      align-items: center;
-      justify-content: space-between;
-      padding: 14px 22px;
-      background: rgba(8, 13, 20, 0.88);
-      backdrop-filter: blur(14px);
+      position: sticky; top: 0; z-index: 30;
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      padding: 12px 20px; background: var(--topbar-bg); backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
     }
-    .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 16px; letter-spacing: -0.025em; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15.5px; letter-spacing: -0.025em; }
     .brand-mark {
       width: 30px; height: 30px; border-radius: 9px;
-      background: linear-gradient(135deg, var(--teal), #2dd4bf);
-      color: var(--teal-ink); display: grid; place-items: center; font-weight: 800; font-size: 13px;
+      background: linear-gradient(135deg, var(--accent), #2dd4bf);
+      color: var(--accent-ink); display: grid; place-items: center; font-weight: 800; font-size: 13px;
     }
-    .brand-sub { color: var(--muted); font-weight: 500; font-size: 12.5px; margin-left: 4px; }
-    .kodi-url-bar {
-      display: flex; align-items: center; gap: 8px;
+    .brand-sub { color: var(--muted); font-weight: 500; font-size: 12px; margin-left: 4px; }
+
+    .nav-tabs {
+      display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px;
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .nav-tab {
+      padding: 6px 14px; border-radius: 7px; border: 0; background: transparent;
+      color: var(--muted); font-weight: 600; font-size: 13px; cursor: pointer;
+    }
+    .nav-tab.active { background: var(--accent); color: var(--accent-ink); }
+
+    .top-right { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .theme-switch {
+      display: inline-flex; padding: 2px; border-radius: 999px;
       background: var(--surface-2); border: 1px solid var(--border-strong);
-      border-radius: 999px; padding: 5px 8px 5px 14px; font-size: 12.5px;
+    }
+    .theme-btn {
+      padding: 4px 10px; border-radius: 999px; border: 0; background: transparent;
+      color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .theme-btn.active { background: var(--accent-soft); color: var(--accent); }
+
+    .kodi-url-bar {
+      display: flex; align-items: center; gap: 7px;
+      background: var(--surface-2); border: 1px solid var(--border-strong);
+      border-radius: 999px; padding: 4px 7px 4px 12px; font-size: 12px;
     }
     .kodi-url-bar span { color: var(--muted); }
     .kodi-url-bar code {
-      color: var(--teal); font: 500 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-      max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      color: var(--accent); font: 500 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
 
-    .layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: calc(100vh - 61px); }
+    .layout { display: grid; grid-template-columns: 310px minmax(0, 1fr); min-height: calc(100vh - 59px); }
     .sidebar {
-      border-right: 1px solid var(--border); background: rgba(11, 18, 28, 0.65);
-      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+      border-right: 1px solid var(--border); background: var(--sidebar-bg);
+      padding: 15px; display: flex; flex-direction: column; gap: 11px;
     }
-    .workspace { padding: 20px 24px 48px; max-width: 1440px; width: 100%; }
+    .workspace { padding: 20px 24px 56px; max-width: 1480px; width: 100%; }
 
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 8px 14px; border-radius: var(--radius-sm);
+      padding: 8px 13px; border-radius: var(--radius-sm);
       border: 1px solid var(--border-strong); background: var(--surface-2);
       color: var(--ink); font-weight: 600; font-size: 13px; cursor: pointer;
-      transition: background 120ms, border-color 120ms, transform 100ms; white-space: nowrap;
+      transition: background 120ms, border-color 120ms; white-space: nowrap;
     }
-    .btn:hover { background: var(--surface-3); border-color: rgba(255, 255, 255, 0.25); }
-    .btn:active { transform: translateY(1px); }
-    .btn-primary { background: var(--teal); color: var(--teal-ink); border-color: transparent; }
-    .btn-primary:hover { background: #7bf0de; border-color: transparent; }
-    .btn-sky { background: var(--sky-soft); border-color: rgba(56, 189, 248, 0.35); color: var(--sky); }
-    .btn-amber { background: var(--amber-soft); border-color: rgba(245, 196, 105, 0.35); color: var(--amber); }
-    .btn-danger { background: var(--rose-soft); border-color: rgba(251, 113, 133, 0.35); color: var(--rose); }
+    .btn:hover { background: var(--surface-3); }
+    .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-sky { background: var(--sky-soft); border-color: var(--sky); color: var(--sky); }
+    .btn-amber { background: var(--amber-soft); border-color: var(--amber); color: var(--amber); }
+    .btn-violet { background: var(--violet-soft); border-color: var(--violet); color: var(--violet); }
+    .btn-danger { background: var(--rose-soft); border-color: var(--rose); color: var(--rose); }
     .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
     .btn-icon { padding: 5px 8px; font-size: 12px; }
 
     .input, .select, .textarea {
-      width: 100%; background: rgba(8, 13, 20, 0.72); border: 1px solid var(--border-strong);
+      width: 100%; background: var(--input-bg); border: 1px solid var(--border-strong);
       border-radius: var(--radius-sm); padding: 8px 11px; color: var(--ink); font-size: 13.5px; outline: none;
     }
-    .input:focus, .select:focus, .textarea:focus { border-color: var(--teal); }
+    .input:focus, .select:focus, .textarea:focus { border-color: var(--accent); }
     .textarea { resize: vertical; min-height: 76px; }
     label.field-label {
-      display: block; font-size: 11.5px; font-weight: 600; text-transform: uppercase;
+      display: block; font-size: 11px; font-weight: 700; text-transform: uppercase;
       letter-spacing: 0.06em; color: var(--muted); margin-bottom: 5px;
     }
 
@@ -124,42 +193,61 @@
       border-radius: 999px; border: 1px solid var(--border); background: transparent;
       color: var(--muted); cursor: pointer;
     }
-    .pill.active { background: var(--teal-soft); border-color: rgba(94, 234, 212, 0.35); color: var(--teal); }
-    .sheet-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: calc(100vh - 210px); padding-right: 2px; }
+    .pill.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+    .sheet-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: calc(100vh - 205px); padding-right: 2px; }
     .sheet-card {
       text-align: left; padding: 11px 12px; border-radius: 11px;
       border: 1px solid var(--border); background: var(--surface-2); cursor: pointer;
       transition: border-color 120ms, background 120ms;
     }
     .sheet-card:hover { background: var(--surface-3); border-color: var(--border-strong); }
-    .sheet-card.active { background: rgba(94, 234, 212, 0.09); border-color: rgba(94, 234, 212, 0.48); }
+    .sheet-card.active { background: var(--accent-soft); border-color: var(--accent); }
     .sheet-card-title { font-weight: 600; font-size: 13.5px; color: var(--ink); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-    .sheet-card-meta { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .sheet-card-meta { font-size: 11.5px; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+
     .badge {
-      display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
-      font-size: 11px; font-weight: 600; background: var(--surface-3); color: var(--muted);
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 600; background: var(--surface-3); color: var(--muted); white-space: nowrap;
     }
-    .badge-teal { background: var(--teal-soft); color: var(--teal); }
+    .badge-teal { background: var(--accent-soft); color: var(--accent); }
     .badge-amber { background: var(--amber-soft); color: var(--amber); }
+    .badge-orange { background: var(--orange-soft); color: var(--orange); }
     .badge-sky { background: var(--sky-soft); color: var(--sky); }
+    .badge-rose { background: var(--rose-soft); color: var(--rose); }
+    .badge-violet { background: var(--violet-soft); color: var(--violet); }
+
+    /* Accessible 4-level intensity pills (color + text) */
+    .inten-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 700; white-space: nowrap; border: 1px solid transparent;
+    }
+    .inten-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .inten-low { background: var(--accent-soft); color: var(--accent); border-color: rgba(94,234,212,0.3); }
+    .inten-moderate { background: var(--sky-soft); color: var(--sky); border-color: rgba(56,189,248,0.3); }
+    .inten-high { background: var(--amber-soft); color: var(--amber); border-color: rgba(245,196,105,0.35); }
+    .inten-very_high { background: var(--rose-soft); color: var(--rose); border-color: rgba(251,113,133,0.4); }
 
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
       padding: 18px 20px; margin-bottom: 18px; backdrop-filter: blur(12px);
     }
     .card-header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-    .card-title { font-size: 15px; font-weight: 700; letter-spacing: -0.015em; margin: 0; }
-    .card-sub { font-size: 12.5px; color: var(--muted); margin: 2px 0 0; }
+    .card-title { font-size: 15.5px; font-weight: 700; letter-spacing: -0.015em; margin: 0; }
+    .card-sub { font-size: 12.5px; color: var(--muted); margin: 3px 0 0; }
 
-    .grid-meta { display: grid; grid-template-columns: 2fr 90px 1.2fr 140px; gap: 12px; margin-bottom: 12px; }
-    .grid-meta-2 { display: grid; grid-template-columns: 1.2fr 1.3fr 1fr 1.8fr; gap: 12px; }
-    .grid-ep { display: grid; grid-template-columns: 110px 110px 1fr; gap: 12px; margin-bottom: 12px; }
+    .grid-meta { display: grid; grid-template-columns: 2fr 92px 1.15fr 140px; gap: 12px; margin-bottom: 12px; }
+    .grid-meta-2 { display: grid; grid-template-columns: 1.2fr 1.3fr 1fr 1.6fr; gap: 12px; }
+    .grid-ep { display: grid; grid-template-columns: 100px 100px 1.6fr; gap: 12px; margin-bottom: 12px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
     .imdb-wrap { position: relative; }
     .imdb-row { display: flex; gap: 6px; }
     .imdb-dropdown {
       position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40;
-      background: #0d1624; border: 1px solid var(--border-strong); border-radius: 10px;
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6); max-height: 260px; overflow-y: auto; display: none;
+      background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: 10px;
+      box-shadow: var(--shadow); max-height: 260px; overflow-y: auto; display: none;
     }
     .imdb-dropdown.open { display: block; }
     .imdb-item {
@@ -167,54 +255,93 @@
       padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; font-size: 13px;
     }
     .imdb-item:last-child { border-bottom: 0; }
-    .imdb-item:hover { background: var(--teal-soft); }
+    .imdb-item:hover { background: var(--accent-soft); }
 
+    /* Job Progress Stepper */
+    .stepper { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 14px 0 8px; }
+    .step-item {
+      padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2);
+      font-size: 12px; font-weight: 600; color: var(--dim); text-align: center;
+    }
+    .step-item.done { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+    .step-item.active { border-color: var(--sky); background: var(--sky-soft); color: var(--sky); }
+
+    .alert {
+      padding: 11px 14px; border-radius: 10px; font-size: 12.5px; margin-bottom: 14px;
+      border: 1px solid var(--border-strong); background: var(--surface-2);
+    }
+    .alert-amber { background: var(--amber-soft); border-color: var(--amber); color: var(--ink); }
+    .alert-rose { background: var(--rose-soft); border-color: var(--rose); color: var(--ink); }
+    .alert ul { margin: 6px 0 0 18px; padding: 0; }
+
+    /* Language Summary Strip */
+    .lang-strip {
+      display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: 10px;
+    }
+    .lang-stat {
+      padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2);
+    }
+    .lang-stat-val { font-size: 18px; font-weight: 700; line-height: 1.2; }
+    .lang-stat-lbl { font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 2px; }
+
+    /* 5-Column Guide Table */
     .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    table.guide-table { width: 100%; border-collapse: collapse; min-width: 820px; }
+    table.guide-table th {
+      text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted); padding: 11px 12px;
+      background: var(--surface-2); border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    table.guide-table td {
+      padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 13px;
+    }
+    table.guide-table tbody tr { cursor: pointer; transition: background 100ms; }
+    table.guide-table tbody tr:hover { background: var(--surface-2); }
+    table.guide-table tbody tr.row-highlight { background: var(--amber-soft); }
+    table.guide-table tr:last-child td { border-bottom: 0; }
+    .tf-clock { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+    .tf-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .spoiler-blur { filter: blur(5px); user-select: none; transition: filter 150ms; }
+    tr:hover .spoiler-blur { filter: none; }
+
+    /* Existing Filter Sheet Cue Editor Table */
     table.cues { width: 100%; border-collapse: collapse; min-width: 1040px; }
     table.cues th {
       text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase;
       letter-spacing: 0.06em; color: var(--muted); padding: 10px 8px;
-      background: rgba(255, 255, 255, 0.03); border-bottom: 1px solid var(--border); white-space: nowrap;
+      background: var(--surface-2); border-bottom: 1px solid var(--border); white-space: nowrap;
     }
     table.cues td { padding: 6px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     table.cues tr:last-child td { border-bottom: 0; }
     table.cues tr.disabled-row { opacity: 0.42; }
     table.cues input.cell, table.cues select.cell {
-      width: 100%; background: rgba(8, 13, 20, 0.65); border: 1px solid rgba(255, 255, 255, 0.08);
+      width: 100%; background: var(--input-bg); border: 1px solid var(--border);
       border-radius: 6px; padding: 6px 7px; font-size: 12.5px; color: var(--ink);
     }
-    table.cues input.cell:focus, table.cues select.cell:focus { border-color: var(--teal); outline: none; }
+    table.cues input.cell:focus, table.cues select.cell:focus { border-color: var(--accent); outline: none; }
     table.cues input.clock { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; width: 92px; text-align: center; }
     .dur-pill { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-    .int-low { color: var(--teal) !important; }
-    .int-moderate { color: var(--sky) !important; }
-    .int-high { color: var(--amber) !important; font-weight: 600; }
-    .int-very_high { color: var(--orange) !important; font-weight: 600; }
-    .int-severe { color: var(--crimson) !important; font-weight: 700; }
 
-    /* Multi-category chip picker */
     .cat-cell { position: relative; min-width: 155px; }
     .cat-trigger {
       width: 100%; min-height: 31px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
-      padding: 4px 6px; background: rgba(8, 13, 20, 0.65); border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 4px 6px; background: var(--input-bg); border: 1px solid var(--border);
       border-radius: 6px; cursor: pointer; text-align: left;
     }
-    .cat-trigger:hover { border-color: var(--teal); }
+    .cat-trigger:hover { border-color: var(--accent); }
     .cat-chip {
       display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600;
-      background: var(--teal-soft); color: var(--teal); line-height: 1.4;
+      background: var(--accent-soft); color: var(--accent); line-height: 1.4;
     }
     .cat-popover {
-      position: fixed; z-index: 90; width: 210px; padding: 8px;
-      background: #0d1624; border: 1px solid var(--border-strong); border-radius: 10px;
-      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72); display: none;
+      position: fixed; z-index: 95; width: 240px; max-height: 340px; overflow-y: auto; padding: 8px;
+      background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: 10px;
+      box-shadow: var(--shadow); display: none;
     }
     .cat-popover.open { display: block; }
-    .cat-opt {
-      display: flex; align-items: center; gap: 8px; padding: 5px 7px; border-radius: 6px;
-      font-size: 12.5px; cursor: pointer; user-select: none;
-    }
+    .cat-opt { display: flex; align-items: center; gap: 8px; padding: 4px 7px; border-radius: 6px; font-size: 12.5px; cursor: pointer; user-select: none; }
     .cat-opt:hover { background: var(--surface-3); }
+    .cat-group-hdr { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); padding: 6px 7px 3px; }
 
     .toolbar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
     .stats-bar {
@@ -222,21 +349,36 @@
       margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted);
     }
 
+    /* Slide-over Evidence & Human Correction Drawer */
+    .drawer-backdrop {
+      position: fixed; inset: 0; z-index: 70; background: var(--backdrop);
+      display: none; justify-content: flex-end;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer {
+      width: min(560px, 100%); height: 100%; overflow-y: auto;
+      background: var(--surface-solid); border-left: 1px solid var(--border-strong);
+      padding: 22px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 14px;
+    }
+    .evidence-card {
+      padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); font-size: 12.5px;
+    }
+
     .modal-backdrop {
-      position: fixed; inset: 0; z-index: 60; background: rgba(4, 8, 14, 0.78);
-      backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; padding: 20px;
+      position: fixed; inset: 0; z-index: 65; background: var(--backdrop);
+      backdrop-filter: blur(5px); display: none; align-items: center; justify-content: center; padding: 20px;
     }
     .modal-backdrop.open { display: flex; }
     .modal {
-      width: min(780px, 100%); max-height: 90vh; overflow-y: auto;
+      width: min(760px, 100%); max-height: 90vh; overflow-y: auto;
       background: var(--surface-solid); border: 1px solid var(--border-strong);
-      border-radius: var(--radius); padding: 22px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      border-radius: var(--radius); padding: 22px; box-shadow: var(--shadow);
     }
     .modal h2 { margin: 0 0 6px; font-size: 17px; }
     .modal pre {
-      background: #070b11; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px;
       padding: 14px; overflow-x: auto; max-height: 440px;
-      font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #cbd5e1; white-space: pre;
+      font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); white-space: pre;
     }
     .modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 14px; }
     .preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
@@ -244,46 +386,319 @@
       text-align: left; padding: 12px 14px; border-radius: 10px;
       border: 1px solid var(--border-strong); background: var(--surface-2); cursor: pointer;
     }
-    .preset-btn:hover { background: var(--teal-soft); border-color: rgba(94, 234, 212, 0.45); }
+    .preset-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
     .preset-btn strong { display: block; font-size: 13.5px; color: var(--ink); }
     .preset-btn span { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
 
     .toast {
-      position: fixed; right: 20px; bottom: 20px; z-index: 80;
-      padding: 11px 16px; border-radius: 10px; background: #10242c;
-      border: 1px solid rgba(94, 234, 212, 0.45); color: var(--ink);
-      font-weight: 600; font-size: 13px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      position: fixed; right: 20px; bottom: 20px; z-index: 100;
+      padding: 11px 16px; border-radius: 10px; background: var(--toast-bg);
+      border: 1px solid var(--accent); color: var(--ink);
+      font-weight: 600; font-size: 13px; box-shadow: var(--shadow);
       opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity 180ms, transform 180ms;
     }
-    .toast.error { background: #2c121b; border-color: rgba(251, 113, 133, 0.5); }
+    .toast.error { background: var(--toast-err-bg); border-color: var(--rose); }
     .toast.show { opacity: 1; transform: translateY(0); }
 
     details.ref-box { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); }
     details.ref-box summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); }
     .ref-grid { display: grid; grid-template-columns: 160px 1fr; gap: 10px; margin-top: 10px; }
+    .check-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+    .check-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    .hidden { display: none !important; }
 
     @media (max-width: 960px) {
       .layout { grid-template-columns: 1fr; }
       .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
-      .sheet-list { max-height: 240px; }
-      .grid-meta, .grid-meta-2, .grid-ep, .preset-grid { grid-template-columns: 1fr; }
+      .sheet-list { max-height: 220px; }
+      .grid-meta, .grid-meta-2, .grid-ep, .grid-4, .grid-3, .grid-2, .preset-grid { grid-template-columns: 1fr; }
+      .lang-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .stepper { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark">UF</span>
-      <span>Umbrella Family <span class="brand-sub">Filter Studio · MCF 1.1.0</span></span>
+      <span class="brand-mark">CC</span>
+      <span>CleanCut Studio <span class="brand-sub">by Umbrella Family</span></span>
     </div>
-    <div class="kodi-url-bar">
-      <span>Kodi server URL:</span>
-      <code id="server-url"></code>
-      <button class="btn btn-sm" id="copy-server-url" type="button">Copy</button>
+
+    <div class="nav-tabs" role="tablist">
+      <button type="button" class="nav-tab active" id="tab-guides" data-view="guides">AI Content Guides</button>
+      <button type="button" class="nav-tab" id="tab-sheets" data-view="sheets">CleanCut Filters (.mcf)</button>
+    </div>
+
+    <div class="top-right">
+      <div class="theme-switch" role="group" aria-label="Theme">
+        <button type="button" class="theme-btn" data-theme-opt="light">Light</button>
+        <button type="button" class="theme-btn" data-theme-opt="dark">Dark</button>
+        <button type="button" class="theme-btn" data-theme-opt="system">Auto</button>
+      </div>
+      <div class="kodi-url-bar">
+        <span>Kodi URL:</span>
+        <code id="server-url"></code>
+        <button class="btn btn-sm" id="copy-server-url" type="button">Copy</button>
+      </div>
     </div>
   </header>
 
-  <div class="layout">
+  <!-- ==================== VIEW 1: AI CONTENT GUIDES ==================== -->
+  <div class="layout" id="view-guides">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <input class="input" id="g-search" type="search" placeholder="Search saved guides...">
+        <button class="btn btn-primary" id="g-new-btn" type="button">+ New</button>
+      </div>
+      <div class="filter-pills">
+        <button class="pill active" data-gtype="all" type="button">All</button>
+        <button class="pill" data-gtype="movie" type="button">Movies</button>
+        <button class="pill" data-gtype="episode" type="button">Episodes</button>
+      </div>
+      <div class="sheet-list" id="guide-list"></div>
+    </aside>
+
+    <main class="workspace">
+      <!-- AI Generator Card -->
+      <section class="card" id="generator-card">
+        <div class="card-header">
+          <div>
+            <h1 class="card-title">CleanCut AI Content Guide &amp; Language Analyzer</h1>
+            <p class="card-sub">Evidence-grounded 5-column guide · 19 controlled categories (13 visual + 6 language) · OpenRouter + optional TypeSafe AI Jev + SRT timing anchors.</p>
+          </div>
+          <div class="toolbar">
+            <span class="badge" id="cfg-openrouter">OpenRouter: checking…</span>
+            <span class="badge" id="cfg-tmdb">TMDB: checking…</span>
+          </div>
+        </div>
+
+        <div class="grid-meta">
+          <div class="imdb-wrap">
+            <label class="field-label" for="g-title">Movie or Series Title</label>
+            <div class="imdb-row">
+              <input class="input" id="g-title" placeholder="e.g. Titanic or The Office">
+              <button class="btn" id="g-resolve-btn" type="button">Resolve Title</button>
+            </div>
+            <div class="imdb-dropdown" id="g-imdb-dropdown"></div>
+          </div>
+          <div>
+            <label class="field-label" for="g-year">Year</label>
+            <input class="input" id="g-year" type="number" min="1880" max="2100" placeholder="1997">
+          </div>
+          <div>
+            <label class="field-label" for="g-imdb">IMDb ID</label>
+            <input class="input" id="g-imdb" placeholder="tt0120338">
+          </div>
+          <div>
+            <label class="field-label" for="g-type">Media Type</label>
+            <select class="select" id="g-type">
+              <option value="movie">Movie</option>
+              <option value="episode">TV Episode</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-ep hidden" id="g-ep-fields">
+          <div>
+            <label class="field-label" for="g-season">Season</label>
+            <input class="input" id="g-season" type="number" min="0" max="999" placeholder="1">
+          </div>
+          <div>
+            <label class="field-label" for="g-episode">Episode</label>
+            <input class="input" id="g-episode" type="number" min="1" max="9999" placeholder="1">
+          </div>
+          <div>
+            <label class="field-label" for="g-eptitle">Episode Title (optional)</label>
+            <input class="input" id="g-eptitle" placeholder="e.g. Pilot">
+          </div>
+        </div>
+
+        <div class="grid-4">
+          <div>
+            <label class="field-label" for="g-edition">Edition / Cut</label>
+            <input class="input" id="g-edition" placeholder="e.g. Theatrical, Extended, Streaming">
+          </div>
+          <div>
+            <label class="field-label" for="g-runtime">Runtime (min, opt.)</label>
+            <input class="input" id="g-runtime" type="number" min="1" max="720" placeholder="Auto from TMDB/SRT">
+          </div>
+          <div>
+            <label class="field-label" for="g-age">Audience Age</label>
+            <input class="input" id="g-age" type="number" min="1" max="21" value="13">
+          </div>
+          <div>
+            <label class="field-label" for="g-model">OpenRouter Model</label>
+            <input class="input" id="g-model" list="model-presets" placeholder="google/gemini-2.5-flash">
+            <datalist id="model-presets">
+              <option value="google/gemini-2.5-flash">
+              <option value="openai/gpt-4o-mini">
+              <option value="anthropic/claude-sonnet-4">
+              <option value="openai/gpt-4.1-mini">
+            </datalist>
+          </div>
+        </div>
+
+        <div class="check-row">
+          <label><input type="checkbox" id="g-opt-subs" checked> Auto-fetch public subtitles (SRT anchors &amp; language scan)</label>
+          <label><input type="checkbox" id="g-opt-web" checked> Search web parental guides</label>
+          <label><input type="checkbox" id="g-opt-jev" checked> Use TypeSafe AI Jev (<code>typesafe/jev-latest</code>) for classification &amp; audit</label>
+          <label><input type="checkbox" id="g-opt-refresh"> Force refresh (bypass cache)</label>
+        </div>
+
+        <details class="ref-box">
+          <summary>Attach Authorized Subtitles (.srt/.vtt) or Parental Guide Evidence (optional — gives highest timing accuracy)</summary>
+          <div class="grid-2" style="margin-top:10px;">
+            <div>
+              <label class="field-label" for="g-sub-file">Upload SRT / VTT Subtitle File</label>
+              <input class="input" id="g-sub-file" type="file" accept=".srt,.vtt,.txt">
+              <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--muted);">
+                <input type="checkbox" id="g-sub-exact"> Verified exact edition transcript (enables <code>verified</code> dialogue timing)
+              </label>
+            </div>
+            <div>
+              <label class="field-label" for="g-notes-evidence">Or Paste Parental Guide / Scene Notes</label>
+              <textarea class="textarea" id="g-notes-evidence" placeholder="Paste scene notes or timestamped parental review text here (treated strictly as untrusted data)..."></textarea>
+            </div>
+          </div>
+        </details>
+
+        <details class="ref-box" id="g-keys-box">
+          <summary>Optional Session API Keys (if not set in Railway environment variables — never stored on disk)</summary>
+          <div class="grid-2" style="margin-top:10px;">
+            <div>
+              <label class="field-label" for="g-or-key">OpenRouter API Key (<code>sk-or-v1-...</code>)</label>
+              <input class="input" id="g-or-key" type="password" placeholder="Optional override for OPENROUTER_API_KEY">
+            </div>
+            <div>
+              <label class="field-label" for="g-tmdb-key">Free TMDB API Key (optional)</label>
+              <input class="input" id="g-tmdb-key" type="password" placeholder="Optional override for TMDB_API_KEY">
+            </div>
+          </div>
+        </details>
+
+        <div class="toolbar" style="margin-top:14px;">
+          <button class="btn btn-primary" id="g-generate-btn" type="button">Generate Content Guide</button>
+          <button class="btn btn-danger hidden" id="g-cancel-btn" type="button">Cancel Job</button>
+          <span id="g-job-status-text" style="font-size:12.5px;color:var(--muted);"></span>
+        </div>
+
+        <div class="stepper hidden" id="g-stepper">
+          <div class="step-item" data-step="identifying_title">1. Identifying title</div>
+          <div class="step-item" data-step="gathering_evidence">2. Gathering evidence</div>
+          <div class="step-item" data-step="analyzing_scenes">3. Analyzing scenes</div>
+          <div class="step-item" data-step="checking_results">4. Checking results</div>
+          <div class="step-item" data-step="ready">5. Ready</div>
+        </div>
+
+        <div class="alert alert-amber hidden" id="g-ambiguous-box"></div>
+        <div class="alert alert-rose hidden" id="g-error-box"></div>
+      </section>
+
+      <!-- Active Guide Display Card -->
+      <section class="card hidden" id="guide-detail-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" id="gd-heading">Guide Title</h2>
+            <div class="sheet-card-meta" id="gd-meta-pills" style="margin-top:6px;"></div>
+          </div>
+          <div class="toolbar">
+            <button class="btn btn-primary" id="gd-publish-btn" type="button">Publish CleanCut Filter to Kodi</button>
+            <button class="btn btn-sm" id="gd-refresh-btn" type="button">Regenerate</button>
+            <a class="btn btn-sm" id="gd-dl-csv" href="#" download>CSV</a>
+            <a class="btn btn-sm" id="gd-dl-md" href="#" download>Markdown</a>
+            <button class="btn btn-sm btn-danger" id="gd-delete-btn" type="button">Delete</button>
+          </div>
+        </div>
+
+        <div class="alert alert-amber hidden" id="gd-limitations"></div>
+
+        <!-- Language Summary Panel (Addendum) -->
+        <div class="card" style="padding:14px 16px;margin-bottom:16px;background:var(--surface-2);">
+          <div class="card-header" style="margin-bottom:6px;">
+            <div>
+              <strong style="font-size:13.5px;">Language Detection Summary</strong>
+              <span class="badge" id="gd-lang-cov-badge" style="margin-left:6px;"></span>
+              <p class="card-sub" id="gd-lang-note" style="margin-top:3px;"></p>
+            </div>
+            <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" id="gd-flag-rel"> Highlight Religious Disrespect (any intensity)
+            </label>
+          </div>
+          <div class="lang-strip" id="gd-lang-strip"></div>
+        </div>
+
+        <!-- Filter & Sort Controls -->
+        <div class="card-header" style="margin-bottom:10px;">
+          <div class="toolbar">
+            <div class="nav-tabs" style="padding:2px;">
+              <button type="button" class="nav-tab active" data-gscope="all" style="padding:4px 10px;font-size:12px;">All</button>
+              <button type="button" class="nav-tab" data-gscope="visual" style="padding:4px 10px;font-size:12px;">Visual &amp; Thematic</button>
+              <button type="button" class="nav-tab" data-gscope="language" style="padding:4px 10px;font-size:12px;">Language Only</button>
+            </div>
+            <select class="select" id="gd-cat-filter" style="width:auto;padding:5px 10px;font-size:12.5px;">
+              <option value="all">All categories</option>
+            </select>
+            <select class="select" id="gd-int-filter" style="width:auto;padding:5px 10px;font-size:12.5px;">
+              <option value="low">All intensities</option>
+              <option value="moderate">Moderate+</option>
+              <option value="high">High+</option>
+              <option value="very_high">Very High only</option>
+            </select>
+            <select class="select" id="gd-sort" style="width:auto;padding:5px 10px;font-size:12.5px;">
+              <option value="time">Sort: Chronological</option>
+              <option value="intensity">Sort: Highest Intensity</option>
+            </select>
+          </div>
+          <label style="font-size:12.5px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="gd-spoiler-hide"> Blur spoiler descriptions (hover to reveal)
+          </label>
+        </div>
+
+        <!-- Exact 5 Visible Columns Table -->
+        <div class="table-wrap">
+          <table class="guide-table">
+            <thead>
+              <tr>
+                <th style="width:180px;">Time frame</th>
+                <th style="min-width:200px;">Situation</th>
+                <th style="width:185px;">Category</th>
+                <th style="width:125px;">Intensity</th>
+                <th style="min-width:240px;">Reason for concern</th>
+              </tr>
+            </thead>
+            <tbody id="gd-tbody"></tbody>
+          </table>
+        </div>
+
+        <!-- Separately Grouped Untimed Rows (Section 5) -->
+        <div id="gd-untimed-wrap" class="hidden" style="margin-top:16px;">
+          <h3 style="font-size:13px;font-weight:700;color:var(--muted);margin:0 0 8px;">Untimed Content Advisories (Timing Not Established)</h3>
+          <div class="table-wrap">
+            <table class="guide-table">
+              <thead>
+                <tr>
+                  <th style="width:180px;">Time frame</th>
+                  <th style="min-width:200px;">Situation</th>
+                  <th style="width:185px;">Category</th>
+                  <th style="width:125px;">Intensity</th>
+                  <th style="min-width:240px;">Reason for concern</th>
+                </tr>
+              </thead>
+              <tbody id="gd-untimed-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="stats-bar">
+          <div id="gd-footer-stats">Click any row to inspect sources ("Why this rating?") or save a human correction.</div>
+          <div id="gd-telemetry" style="font-size:11.5px;color:var(--dim);"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== VIEW 2: KODI FILTER SHEETS (.mcf) ==================== -->
+  <div class="layout hidden" id="view-sheets">
     <aside class="sidebar">
       <div class="sidebar-head">
         <input class="input" id="search-input" type="search" placeholder="Search title, IMDb, age group...">
@@ -347,7 +762,7 @@
             <input class="input" id="f-episode" type="number" min="1" max="9999" placeholder="1">
           </div>
           <div style="display:flex;align-items:flex-end;color:var(--muted);font-size:12.5px;padding-bottom:8px;">
-            Use the TV show's parent IMDb ID (e.g. <code style="margin:0 4px;color:var(--teal);">tt0386676</code>) plus exact Season &amp; Episode.
+            Use the TV show's parent IMDb ID (e.g. <code style="margin:0 4px;color:var(--accent);">tt0386676</code>) plus exact Season &amp; Episode.
           </div>
         </div>
 
@@ -370,7 +785,7 @@
           </div>
           <div>
             <label class="field-label" for="f-author">Author</label>
-            <input class="input" id="f-author" placeholder="e.g. Mom & Dad">
+            <input class="input" id="f-author" placeholder="e.g. Mom &amp; Dad">
           </div>
           <div>
             <label class="field-label" for="f-notes">Coverage Notes</label>
@@ -387,7 +802,7 @@
             </div>
             <div>
               <label class="field-label" for="f-refdesc">Landmark Description</label>
-              <input class="input" id="f-refdesc" placeholder="e.g. First frame when title card 'TITANIC' fades in">
+              <input class="input" id="f-refdesc" placeholder="e.g. First frame when title card fades in">
             </div>
           </div>
         </details>
@@ -407,7 +822,6 @@
             <button class="btn btn-sm" data-min-int="moderate" type="button">Moderate+</button>
             <button class="btn btn-sm" data-min-int="high" type="button">High+</button>
             <button class="btn btn-sm" data-min-int="very_high" type="button">Very High+</button>
-            <button class="btn btn-sm" data-min-int="severe" type="button">Severe Only</button>
           </div>
         </div>
 
@@ -421,7 +835,7 @@
                 <th style="width:54px;">Len</th>
                 <th style="min-width:175px;">Situation</th>
                 <th style="min-width:205px;">Reason for Concern</th>
-                <th style="min-width:160px;">Categories</th>
+                <th style="min-width:165px;">Categories</th>
                 <th style="width:116px;">Intensity</th>
                 <th style="width:82px;">Action</th>
                 <th style="width:40px;"></th>
@@ -444,17 +858,135 @@
     </main>
   </div>
 
-  <!-- Paste Table Modal -->
+  <!-- Evidence & Human Revision Slide-Over Drawer -->
+  <div class="drawer-backdrop" id="ev-drawer">
+    <div class="drawer">
+      <div class="card-header" style="margin-bottom:0;">
+        <div>
+          <h2 class="card-title">Why This Rating? · Evidence &amp; Edit</h2>
+          <p class="card-sub" id="dr-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-sm" id="dr-close">Close</button>
+      </div>
+      <div id="dr-provenance"></div>
+      <div id="dr-occurrences"></div>
+      <div class="card" style="padding:14px;margin:0;background:var(--surface-2);">
+        <strong style="font-size:13px;">Human Correction (preserved across AI regenerations)</strong>
+        <p class="card-sub" style="margin-bottom:10px;">Confirm or correct timestamps after previewing in Kodi Parent Audit. Saving here locks your edit permanently for this guide.</p>
+        <div class="grid-3" style="margin-bottom:10px;">
+          <div>
+            <label class="field-label" for="dr-start">Start (HH:MM:SS)</label>
+            <input class="input" id="dr-start" placeholder="01:31:02">
+          </div>
+          <div>
+            <label class="field-label" for="dr-end">End (HH:MM:SS)</label>
+            <input class="input" id="dr-end" placeholder="01:36:15">
+          </div>
+          <div>
+            <label class="field-label" for="dr-tstat">Timing Status</label>
+            <select class="select" id="dr-tstat">
+              <option value="verified">Verified (exact)</option>
+              <option value="approximate">Approximate</option>
+              <option value="unknown">Unknown</option>
+              <option value="conflicting">Conflicting</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-bottom:10px;">
+          <label class="field-label" for="dr-sit">Situation</label>
+          <input class="input" id="dr-sit">
+        </div>
+        <div style="margin-bottom:10px;">
+          <label class="field-label" for="dr-reason">Reason for concern</label>
+          <textarea class="textarea" id="dr-reason" style="min-height:60px;"></textarea>
+        </div>
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div>
+            <label class="field-label" for="dr-int">Primary Intensity</label>
+            <select class="select" id="dr-int">
+              <option value="low">Low</option>
+              <option value="moderate">Moderate</option>
+              <option value="high">High</option>
+              <option value="very_high">Very High</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="dr-author">Reviewer Name</label>
+            <input class="input" id="dr-author" value="Parent">
+          </div>
+        </div>
+        <div class="toolbar" style="justify-content:space-between;">
+          <button type="button" class="btn btn-sm btn-danger" id="dr-del-row">Remove Row</button>
+          <button type="button" class="btn btn-primary" id="dr-save-rev">Save Human Correction</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Publish Guide -> Kodi Age-Group Filter Modal -->
+  <div class="modal-backdrop" id="publish-modal">
+    <div class="modal">
+      <h2>Publish Age-Group Filter Sheet to Kodi (.mcf)</h2>
+      <p class="card-sub">Creates a Kodi-ready <strong>MovieContentFilter 1.1.0</strong> version from this canonical guide without altering underlying content intensities.</p>
+      <div class="grid-2" style="margin-top:12px;">
+        <div>
+          <label class="field-label" for="pub-ver">Age-Group / Version Name</label>
+          <input class="input" id="pub-ver" value="Kids (8+)" list="version-presets">
+        </div>
+        <div>
+          <label class="field-label" for="pub-pad">Approx. Preview Padding (sec)</label>
+          <input class="input" id="pub-pad" type="number" min="0" max="60" value="0">
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top:12px;">
+        <div>
+          <label class="field-label" for="pub-min-vis">Visual/Thematic Minimum Intensity</label>
+          <select class="select" id="pub-min-vis">
+            <option value="low">Low &amp; above (strict)</option>
+            <option value="moderate">Moderate &amp; above</option>
+            <option value="high">High &amp; above</option>
+            <option value="very_high">Very High only</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="pub-min-lang">Language Minimum Intensity (Mute)</label>
+          <select class="select" id="pub-min-lang">
+            <option value="low">Low &amp; above (mute all)</option>
+            <option value="moderate" selected>Moderate &amp; above</option>
+            <option value="high">High &amp; above</option>
+            <option value="very_high">Very High only</option>
+          </select>
+        </div>
+      </div>
+      <div class="check-row" style="margin-top:12px;">
+        <label><input type="checkbox" id="pub-inc-vis" checked> Include Visual/Thematic skips</label>
+        <label><input type="checkbox" id="pub-inc-lang" checked> Include Language mutes (tight per-occurrence cues)</label>
+        <label><input type="checkbox" id="pub-flag-rel"> Flag Religious Disrespect at any intensity</label>
+      </div>
+      <div class="alert alert-amber" style="margin-top:12px;margin-bottom:0;">
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="pub-inc-approx" style="margin-top:3px;">
+          <span><strong>Include approximate timings for Parent Audit / Preview</strong> — By default, only <code>verified</code> rows export for automatic playback skipping. Untimed ("Not established") rows are never exported.</span>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" id="pub-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="pub-submit" type="button">Publish Filter Sheet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Paste Table Modal (Filter Sheets) -->
   <div class="modal-backdrop" id="paste-modal">
     <div class="modal">
       <h2>Paste Scene Table / Markdown</h2>
       <p class="card-sub" style="margin-bottom:12px;">
-        Supports 3-column tables (<code>Time frame | Situation | Reason</code>) or 5-column tables (<code>Time frame | Situation | Reason | Category | Intensity</code>) from Markdown, Excel, or Google Sheets.
+        Supports 3-column or 5-column Markdown/TSV tables (<code>Time frame | Situation | Category | Intensity | Reason</code> or <code>Reason | Category | Intensity</code>).
       </p>
-      <textarea class="textarea" id="paste-text" style="min-height:220px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;" placeholder="| Time frame | Situation | Reason for concern | Category | Intensity |&#10;|---|---|---|---|---|&#10;| 00:09:45–00:11:30 | Recovery of Rose's portrait | Nude drawing. | nudity | moderate |&#10;| **01:24–01:29** | Jack draws Rose | Visible nudity. | nudity | severe |"></textarea>
+      <textarea class="textarea" id="paste-text" style="min-height:220px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;" placeholder="| Time frame | Situation | Category | Intensity | Reason for concern |"></textarea>
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:10px;">
         <label style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;">
-          2-part timestamps (like <code>01:24</code>):
+          2-part timestamps:
           <select class="select" id="paste-mode" style="width:auto;padding:5px 10px;font-size:12.5px;">
             <option value="auto" selected>Auto-detect (HH:MM vs MM:SS)</option>
             <option value="hm">Treat as Hours:Minutes (HH:MM)</option>
@@ -478,27 +1010,15 @@
       <h2>Create New Age-Group Version</h2>
       <p class="card-sub">Clones all timestamps from this title into a separate selectable version in Kodi, pre-filtering rows by intensity.</p>
       <div class="preset-grid">
-        <button type="button" class="preset-btn" data-ver="Kids (8+)" data-min="low">
-          <strong>Kids (8+) · Strict</strong>
-          <span>Enables Low, Moderate, High, Very High &amp; Severe scenes.</span>
-        </button>
-        <button type="button" class="preset-btn" data-ver="Tweens (11+)" data-min="moderate">
-          <strong>Tweens (11+) · Balanced</strong>
-          <span>Enables Moderate, High, Very High &amp; Severe scenes.</span>
-        </button>
-        <button type="button" class="preset-btn" data-ver="Teens (13+)" data-min="high">
-          <strong>Teens (13+) · Standard</strong>
-          <span>Enables High, Very High &amp; Severe scenes only.</span>
-        </button>
-        <button type="button" class="preset-btn" data-ver="Older Teens (16+)" data-min="very_high">
-          <strong>Older Teens (16+) · Light</strong>
-          <span>Enables Very High &amp; Severe scenes only.</span>
-        </button>
+        <button type="button" class="preset-btn" data-ver="Kids (8+)" data-min="low"><strong>Kids (8+) · Strict</strong><span>Enables Low, Moderate, High &amp; Very High scenes.</span></button>
+        <button type="button" class="preset-btn" data-ver="Tweens (11+)" data-min="moderate"><strong>Tweens (11+) · Balanced</strong><span>Enables Moderate, High &amp; Very High scenes.</span></button>
+        <button type="button" class="preset-btn" data-ver="Teens (13+)" data-min="high"><strong>Teens (13+) · Standard</strong><span>Enables High &amp; Very High scenes only.</span></button>
+        <button type="button" class="preset-btn" data-ver="Older Teens (16+)" data-min="very_high"><strong>Older Teens (16+) · Light</strong><span>Enables Very High scenes only.</span></button>
       </div>
       <div style="margin-top:14px;">
         <label class="field-label" for="custom-ver-name">Or enter a custom version name</label>
         <div style="display:flex;gap:8px;">
-          <input class="input" id="custom-ver-name" placeholder="e.g. Family Movie Night (No Violence)">
+          <input class="input" id="custom-ver-name" placeholder="e.g. Family Movie Night">
           <button class="btn btn-primary" id="create-custom-ver-btn" type="button">Clone As-Is</button>
         </div>
       </div>
@@ -526,80 +1046,97 @@
 
   <script>
   (() => {
-    const CATEGORIES = [
-      ['nudity', 'Nudity'],
-      ['sex', 'Sex'],
-      ['violence', 'Violence'],
-      ['abuse', 'Abuse'],
-      ['language', 'Language'],
-      ['drugs', 'Drugs / Alcohol'],
-      ['fear', 'Fear / Distress'],
-      ['suicide', 'Suicide'],
-      ['other', 'Other'],
+    const VISUAL_CATS = [
+      ['nudity', 'Nudity'], ['sexual_content', 'Sexual Content'], ['sexual_violence', 'Sexual Violence'],
+      ['violence', 'Violence'], ['abuse', 'Abuse'], ['peril', 'Peril'], ['death', 'Death'],
+      ['disturbing_imagery', 'Disturbing Imagery'], ['suicide', 'Suicide'], ['self_harm', 'Self-Harm'],
+      ['substance_use', 'Substance Use'], ['discrimination', 'Discrimination'], ['mature_themes', 'Mature Themes'],
     ];
-    const INTENSITIES = [
-      ['low', 'Low'],
-      ['moderate', 'Moderate'],
-      ['high', 'High'],
-      ['very_high', 'Very High'],
-      ['severe', 'Severe'],
+    const LANG_CATS = [
+      ['profanity', 'Profanity'], ['vulgar_language', 'Vulgar Language'],
+      ['religious_disrespect', 'Religious Disrespect'], ['sexual_language', 'Sexual Language'],
+      ['slurs', 'Slurs'], ['verbal_abuse', 'Verbal Abuse'],
     ];
-    const INTENSITY_RANK = { low: 0, moderate: 1, high: 2, very_high: 3, severe: 4 };
-
-    let sheets = [];
-    let filterType = 'all';
-    let currentId = null;
-    let rows = [];
+    const ALL_CATS = [...VISUAL_CATS, ...LANG_CATS];
+    const CAT_LABELS = {
+      ...Object.fromEntries(ALL_CATS),
+      sex: 'Sexual Content', language: 'Profanity', drugs: 'Substance Use', fear: 'Peril / Fear', other: 'Mature Themes',
+    };
+    const LANG_SET = new Set(LANG_CATS.map(c => c[0]));
+    const INTENSITIES = [['low', 'Low'], ['moderate', 'Moderate'], ['high', 'High'], ['very_high', 'Very High']];
+    const SHEET_INTENSITIES = [...INTENSITIES, ['severe', 'Severe']];
+    const INT_RANK = { low: 0, moderate: 1, high: 2, very_high: 3, severe: 4 };
+    const INT_LABELS = { low: 'Low', moderate: 'Moderate', high: 'High', very_high: 'Very High', severe: 'Severe' };
+    const STEP_ORDER = ['identifying_title', 'gathering_evidence', 'analyzing_scenes', 'checking_results', 'ready'];
 
     const $ = id => document.getElementById(id);
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const toast = (msg, isErr = false) => {
       const el = $('toast');
       el.textContent = msg;
       el.className = 'toast show' + (isErr ? ' error' : '');
       clearTimeout(toast._t);
-      toast._t = setTimeout(() => el.classList.remove('show'), 3200);
+      toast._t = setTimeout(() => el.classList.remove('show'), 3600);
     };
 
     const fmtClock = sec => {
-      const s = Math.max(0, Number(sec) || 0);
+      if (sec == null || Number.isNaN(Number(sec))) return '';
+      const s = Math.max(0, Number(sec));
       const whole = Math.round(s);
-      const h = Math.floor(whole / 3600);
-      const m = Math.floor((whole % 3600) / 60);
-      const r = whole % 60;
-      const frac = Math.abs(s - whole) > 0.01 ? ('.' + String(Math.round((s % 1) * 1000)).padStart(3, '0')) : '';
-      return [h, m, r].map(n => String(n).padStart(2, '0')).join(':') + frac;
+      const h = Math.floor(whole / 3600), m = Math.floor((whole % 3600) / 60), r = whole % 60;
+      return [h, m, r].map(n => String(n).padStart(2, '0')).join(':');
     };
-
     const parseClock = raw => {
       const str = String(raw || '').trim().replace(',', '.');
-      if (!str) return NaN;
-      if (/^\d+(\.\d+)?$/.test(str)) return Number(str);
+      if (!str) return null;
+      if (/^\d+(\.\d+)?$/.test(str)) return Math.round(Number(str));
       const parts = str.split(':');
       if (parts.length === 3) {
         const [h, m, s] = parts.map(Number);
         if ([h, m, s].some(Number.isNaN) || h < 0 || m < 0 || m >= 60 || s < 0 || s >= 60) return NaN;
-        return h * 3600 + m * 60 + s;
+        return Math.round(h * 3600 + m * 60 + s);
       }
       if (parts.length === 2) {
         const [m, s] = parts.map(Number);
         if ([m, s].some(Number.isNaN) || m < 0 || s < 0 || s >= 60) return NaN;
-        return m * 60 + s;
+        return Math.round(m * 60 + s);
       }
       return NaN;
     };
-
     const fmtDur = sec => {
       if (!(sec > 0)) return '—';
-      const total = Math.round(sec);
-      const m = Math.floor(total / 60);
-      const s = total % 60;
+      const total = Math.round(sec), m = Math.floor(total / 60), s = total % 60;
       return m >= 60 ? `${Math.floor(m / 60)}h${m % 60}m` : (m > 0 ? `${m}m${s ? s + 's' : ''}` : `${s}s`);
     };
 
-    const esc = s => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    // --- Light / Dark / System Theme Selector ---
+    const mqLight = window.matchMedia('(prefers-color-scheme: light)');
+    function applyTheme(choice) {
+      const effective = choice === 'system' ? (mqLight.matches ? 'light' : 'dark') : choice;
+      document.documentElement.setAttribute('data-theme', effective);
+      document.querySelectorAll('[data-theme-opt]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.themeOpt === choice);
+      });
+    }
+    let themeChoice = localStorage.getItem('uf_theme') || 'system';
+    applyTheme(themeChoice);
+    mqLight.addEventListener('change', () => { if (themeChoice === 'system') applyTheme('system'); });
+    document.querySelectorAll('[data-theme-opt]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        themeChoice = btn.dataset.themeOpt;
+        localStorage.setItem('uf_theme', themeChoice);
+        applyTheme(themeChoice);
+      });
+    });
 
+    // --- API helper (attaches optional session key headers without persisting them) ---
     const api = async (url, opts = {}) => {
-      const res = await fetch(url, { headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }, ...opts });
+      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      const orKey = $('g-or-key')?.value?.trim();
+      const tmdbKey = $('g-tmdb-key')?.value?.trim();
+      if (orKey) headers['X-OpenRouter-Key'] = orKey;
+      if (tmdbKey) headers['X-TMDB-Key'] = tmdbKey;
+      const res = await fetch(url, { ...opts, headers });
       const ct = res.headers.get('content-type') || '';
       const data = ct.includes('application/json') ? await res.json() : await res.text();
       if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
@@ -610,6 +1147,625 @@
     $('copy-server-url').addEventListener('click', () => {
       navigator.clipboard?.writeText(window.location.origin).then(() => toast('Server URL copied for Kodi settings'));
     });
+
+    // --- Top View Tabs ---
+    function switchView(name) {
+      $('view-guides').classList.toggle('hidden', name !== 'guides');
+      $('view-sheets').classList.toggle('hidden', name !== 'sheets');
+      $('tab-guides').classList.toggle('active', name === 'guides');
+      $('tab-sheets').classList.toggle('active', name === 'sheets');
+    }
+    $('tab-guides').addEventListener('click', () => switchView('guides'));
+    $('tab-sheets').addEventListener('click', () => switchView('sheets'));
+
+    // =========================================================================
+    // VIEW 1: AI CONTENT GUIDES & LANGUAGE DETECTION
+    // =========================================================================
+    let guides = [];
+    let gFilterType = 'all';
+    let currentGuide = null;
+    let activeJobId = null;
+    let jobPollTimer = null;
+    let uploadedSubText = '';
+    let uploadedSubName = '';
+    let gScope = 'all';
+    let drawerEventId = null;
+
+    // Populate Guide category filter dropdown
+    const catFilterEl = $('gd-cat-filter');
+    const vg = document.createElement('optgroup'); vg.label = 'Visual & Thematic';
+    VISUAL_CATS.forEach(([id, lbl]) => { const o = document.createElement('option'); o.value = id; o.textContent = lbl; vg.appendChild(o); });
+    const lg = document.createElement('optgroup'); lg.label = 'Language';
+    LANG_CATS.forEach(([id, lbl]) => { const o = document.createElement('option'); o.value = id; o.textContent = lbl; lg.appendChild(o); });
+    catFilterEl.appendChild(vg); catFilterEl.appendChild(lg);
+
+    async function loadConfig() {
+      try {
+        const cfg = await api('/api/config');
+        $('cfg-openrouter').textContent = cfg.openrouterConfigured ? 'OpenRouter: Ready' : 'OpenRouter: Set key in Railway or below';
+        $('cfg-openrouter').className = 'badge ' + (cfg.openrouterConfigured ? 'badge-teal' : 'badge-amber');
+        $('cfg-tmdb').textContent = cfg.tmdbConfigured ? 'TMDB: Ready' : 'TMDB: Optional (using IMDb)';
+        $('cfg-tmdb').className = 'badge ' + (cfg.tmdbConfigured ? 'badge-teal' : 'badge-sky');
+        if (cfg.defaultModel && !$('g-model').value) $('g-model').value = cfg.defaultModel;
+      } catch {}
+    }
+
+    $('g-type').addEventListener('change', () => {
+      $('g-ep-fields').classList.toggle('hidden', $('g-type').value !== 'episode');
+    });
+    $('g-sub-file').addEventListener('change', async e => {
+      const file = e.target.files?.[0];
+      if (!file) { uploadedSubText = ''; uploadedSubName = ''; return; }
+      uploadedSubName = file.name;
+      uploadedSubText = await file.text();
+      toast(`Attached subtitle file "${file.name}" (${Math.round(uploadedSubText.length / 1024)} KB)`);
+    });
+
+    function renderGuideSidebar() {
+      const q = $('g-search').value.trim().toLowerCase();
+      const filtered = guides.filter(g => {
+        if (gFilterType !== 'all' && g.type !== gFilterType) return false;
+        if (!q) return true;
+        return [g.title, g.imdb, g.edition, g.episodeTitle].some(v => String(v || '').toLowerCase().includes(q));
+      });
+      const list = $('guide-list');
+      if (!filtered.length) {
+        list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--dim);font-size:12.5px;">No AI Content Guides yet. Enter a title above and click <strong>Generate Content Guide</strong>.</div>';
+        return;
+      }
+      list.innerHTML = filtered.map(g => {
+        const ep = g.type === 'episode' && g.seasonNumber != null
+          ? `S${String(g.seasonNumber).padStart(2,'0')}E${String(g.episodeNumber).padStart(2,'0')}`
+          : (g.releaseYear || '');
+        const covCls = g.coverage === 'full_review' ? 'badge-teal' : (g.coverage === 'partial' ? 'badge-amber' : 'badge-rose');
+        return `
+          <button type="button" class="sheet-card ${currentGuide && currentGuide.id === g.id ? 'active' : ''}" data-gid="${esc(g.id)}">
+            <div class="sheet-card-title">
+              <span>${esc(g.title)} ${ep ? `<span style="color:var(--muted);font-weight:500;">(${esc(ep)})</span>` : ''}</span>
+            </div>
+            <div class="sheet-card-meta">
+              ${g.imdb ? `<span class="badge">${esc(g.imdb)}</span>` : ''}
+              <span class="badge ${covCls}">${esc(g.coverage.replace('_', ' '))}</span>
+              <span class="badge badge-sky">${g.rowCount} rows</span>
+              ${g.verifiedCount ? `<span class="badge badge-teal">${g.verifiedCount} verified</span>` : ''}
+            </div>
+          </button>`;
+      }).join('');
+      list.querySelectorAll('.sheet-card').forEach(btn => {
+        btn.addEventListener('click', () => loadGuide(btn.dataset.gid));
+      });
+    }
+
+    async function refreshGuides(selectId = null) {
+      const data = await api('/api/guides');
+      guides = data.guides || [];
+      renderGuideSidebar();
+      if (selectId) await loadGuide(selectId);
+      else if (!currentGuide && guides.length) await loadGuide(guides[0].id);
+    }
+
+    async function loadGuide(id) {
+      try {
+        currentGuide = await api('/api/guides/' + id);
+        renderGuideDetail();
+        renderGuideSidebar();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    function timingBadgeHtml(row) {
+      const t = row.timingStatus || 'unknown';
+      if (t === 'verified') return '<span class="badge badge-teal">Verified</span>';
+      if (t === 'approximate') {
+        const u = row.timingUncertaintySeconds ? ` ±${row.timingUncertaintySeconds}s` : '';
+        return `<span class="badge badge-amber">Approx.${esc(u)}</span>`;
+      }
+      if (t === 'conflicting') return '<span class="badge badge-rose">Conflicting</span>';
+      return '<span class="badge">Not established</span>';
+    }
+
+    function renderGuideRowHtml(r) {
+      const blur = $('gd-spoiler-hide').checked;
+      const highlightRel = $('gd-flag-rel').checked && (r.categories || []).some(c => c.category === 'religious_disrespect');
+      const catNames = (r.categories || []).map(c => CAT_LABELS[c.category] || c.category).join(', ');
+      const intId = r.intensity || 'moderate';
+      const intLbl = INT_LABELS[intId] || intId;
+      const tf = r.timeFrame || 'Not established';
+      const extraBadges = [
+        timingBadgeHtml(r),
+        r.humanEdited ? '<span class="badge badge-violet">Edited</span>' : '',
+        r.reviewStatus === 'needs_review' ? '<span class="badge badge-rose">Needs review</span>' : '',
+        r.occurrenceCount > 1 ? `<span class="badge badge-sky">${r.occurrenceCount}×</span>` : '',
+      ].filter(Boolean).join('');
+      return `
+        <tr data-eid="${esc(r.id)}" class="${highlightRel ? 'row-highlight' : ''}">
+          <td>
+            <div class="tf-clock">${esc(tf)}</div>
+            <div class="tf-meta">${extraBadges}</div>
+          </td>
+          <td class="${blur ? 'spoiler-blur' : ''}"><strong>${esc(r.situation)}</strong></td>
+          <td>${esc(catNames)}</td>
+          <td><span class="inten-pill inten-${esc(intId)}"><span class="inten-dot"></span>${esc(intLbl)}</span></td>
+          <td>${esc(r.reason)}</td>
+        </tr>`;
+    }
+
+    function renderGuideTable() {
+      if (!currentGuide) return;
+      const catVal = $('gd-cat-filter').value;
+      const minRank = INT_RANK[$('gd-int-filter').value] ?? 0;
+      const sortBy = $('gd-sort').value;
+      const highlightRel = $('gd-flag-rel').checked;
+
+      const filtered = (currentGuide.rows || []).filter(r => {
+        const cats = r.categories || [];
+        const isLang = cats.every(c => LANG_SET.has(c.category));
+        if (gScope === 'visual' && isLang) return false;
+        if (gScope === 'language' && !isLang) return false;
+        if (catVal !== 'all' && !cats.some(c => c.category === catVal)) return false;
+        const hasRel = cats.some(c => c.category === 'religious_disrespect');
+        if (!(highlightRel && hasRel) && (INT_RANK[r.intensity] ?? 0) < minRank) return false;
+        return true;
+      });
+
+      const timed = filtered.filter(r => r.timingStatus !== 'unknown' && r.startSeconds != null);
+      const untimed = filtered.filter(r => r.timingStatus === 'unknown' || r.startSeconds == null);
+
+      if (sortBy === 'intensity') {
+        const cmp = (a, b) => (INT_RANK[b.intensity] - INT_RANK[a.intensity]) || ((a.startSeconds ?? 0) - (b.startSeconds ?? 0));
+        timed.sort(cmp); untimed.sort(cmp);
+      } else {
+        timed.sort((a, b) => (a.startSeconds - b.startSeconds) || ((a.endSeconds || 0) - (b.endSeconds || 0)));
+      }
+
+      const tbody = $('gd-tbody');
+      if (!timed.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:22px;color:var(--dim);">No timed rows match the current filter.</td></tr>';
+      } else {
+        tbody.innerHTML = timed.map(renderGuideRowHtml).join('');
+      }
+
+      const uWrap = $('gd-untimed-wrap');
+      if (untimed.length) {
+        uWrap.classList.remove('hidden');
+        $('gd-untimed-tbody').innerHTML = untimed.map(renderGuideRowHtml).join('');
+      } else {
+        uWrap.classList.add('hidden');
+      }
+
+      document.querySelectorAll('#gd-tbody tr[data-eid], #gd-untimed-tbody tr[data-eid]').forEach(tr => {
+        tr.addEventListener('click', () => openEvidenceDrawer(tr.dataset.eid));
+      });
+    }
+
+    function renderGuideDetail() {
+      const g = currentGuide;
+      if (!g) { $('guide-detail-card').classList.add('hidden'); return; }
+      $('guide-detail-card').classList.remove('hidden');
+      const m = g.media;
+      const ep = m.type === 'episode' && m.seasonNumber != null
+        ? ` · S${String(m.seasonNumber).padStart(2,'0')}E${String(m.episodeNumber).padStart(2,'0')}${m.episodeTitle ? ` "${m.episodeTitle}"` : ''}`
+        : '';
+      $('gd-heading').textContent = `${m.title}${m.releaseYear ? ` (${m.releaseYear})` : ''}${ep}`;
+
+      const covCls = g.coverage === 'full_review' ? 'badge-teal' : (g.coverage === 'partial' ? 'badge-amber' : 'badge-rose');
+      const dcov = g.dialogueCoverage || 'unavailable';
+      const dcovCls = dcov === 'verified_transcript' ? 'badge-teal' : (dcov === 'public_subtitle_unverified' ? 'badge-amber' : 'badge-rose');
+      $('gd-meta-pills').innerHTML = [
+        m.imdb ? `<span class="badge">${esc(m.imdb)}</span>` : '',
+        m.edition ? `<span class="badge badge-sky">Edition: ${esc(m.edition)}</span>` : '<span class="badge">Edition unspecified</span>',
+        m.runtimeSeconds ? `<span class="badge">Runtime: ${esc(fmtClock(m.runtimeSeconds))}</span>` : '<span class="badge">Runtime unknown</span>',
+        `<span class="badge ${covCls}">Visual: ${esc(g.coverage.replace('_', ' '))}</span>`,
+        `<span class="badge ${dcovCls}">Dialogue: ${esc(dcov.replace(/_/g, ' '))}</span>`,
+        `<span class="badge">Age ${esc(g.audienceAge)}+</span>`,
+      ].filter(Boolean).join('');
+
+      $('gd-dl-csv').href = `/api/guides/${g.id}.csv`;
+      $('gd-dl-md').href = `/api/guides/${g.id}.md`;
+
+      // Limitations banner
+      const limBox = $('gd-limitations');
+      if (g.limitations && g.limitations.length) {
+        limBox.classList.remove('hidden');
+        limBox.innerHTML = '<strong>Coverage &amp; Reliability Notes</strong><ul>' + g.limitations.map(l => `<li>${esc(l)}</li>`).join('') + '</ul>';
+      } else {
+        limBox.classList.add('hidden');
+      }
+
+      // Language summary strip
+      const ls = g.languageSummary || {};
+      $('gd-lang-cov-badge').textContent = ls.countsVerified ? 'Verified Transcript Counts' : 'Unverified / Partial Dialogue';
+      $('gd-lang-cov-badge').className = 'badge ' + (ls.countsVerified ? 'badge-teal' : 'badge-amber');
+      $('gd-lang-note').textContent = ls.note || '';
+      const byCat = ls.byCategory || {};
+      $('gd-lang-strip').innerHTML = LANG_CATS.map(([cid, lbl]) => `
+        <div class="lang-stat">
+          <div class="lang-stat-val">${Number(byCat[cid] || 0)}</div>
+          <div class="lang-stat-lbl">${esc(lbl)}</div>
+        </div>`).join('');
+
+      const tel = g.telemetry || {};
+      const costStr = tel.llmUsage?.estimatedCostUsd ? ` · ~$${Number(tel.llmUsage.estimatedCostUsd).toFixed(4)}` : '';
+      const revStr = tel.reviewer ? ` · Reviewer: ${tel.reviewer}` : '';
+      $('gd-telemetry').textContent = `${g.sources?.length || 0} source(s)${revStr}${costStr} · Schema ${g.schemaVersion}`;
+
+      renderGuideTable();
+    }
+
+    // Guide table filters
+    document.querySelectorAll('[data-gscope]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-gscope]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        gScope = btn.dataset.gscope;
+        renderGuideTable();
+      });
+    });
+    ['gd-cat-filter', 'gd-int-filter', 'gd-sort', 'gd-spoiler-hide', 'gd-flag-rel'].forEach(id => {
+      $(id).addEventListener('change', renderGuideTable);
+    });
+
+    // Evidence & Human Revision Drawer
+    function openEvidenceDrawer(eventId) {
+      if (!currentGuide) return;
+      const row = (currentGuide.rows || []).find(r => r.id === eventId);
+      if (!row) return;
+      drawerEventId = eventId;
+      $('dr-subtitle').textContent = `${row.timeFrame} · Confidence: ${row.contentConfidence} · Edition match: ${row.editionMatch} · Review: ${row.reviewStatus}`;
+      const srcById = Object.fromEntries((currentGuide.sources || []).map(s => [s.id, s]));
+      const catBreakdown = (row.categories || []).map(c =>
+        `<span class="inten-pill inten-${esc(c.intensity)}" style="margin:2px 4px 2px 0;">${esc(CAT_LABELS[c.category] || c.category)}: ${esc(INT_LABELS[c.intensity] || c.intensity)}</span>`
+      ).join('');
+      const evCards = (row.evidenceIds || []).map(eid => {
+        const s = srcById[eid];
+        if (!s) return `<div class="evidence-card"><code>${esc(eid)}</code> (human review record)</div>`;
+        const link = s.url && /^https?:\/\//.test(s.url)
+          ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.url)}</a>`
+          : `<code>${esc(s.url || 'internal')}</code>`;
+        return `
+          <div class="evidence-card" style="margin-top:8px;">
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <strong>${esc(s.title)}</strong>
+              <span class="badge">${esc(s.sourceClass.replace(/_/g, ' '))}</span>
+            </div>
+            <div style="color:var(--muted);font-size:11.5px;margin:4px 0;">
+              Supports: <strong>${esc(s.supports)}</strong> · Edition: <strong>${esc(s.editionMatch)}</strong> · Accessed: ${esc(s.accessedAt)}
+            </div>
+            <div style="word-break:break-all;font-size:11.5px;margin-bottom:4px;">${link}</div>
+            <div style="color:var(--muted);">${esc(s.summary)}</div>
+          </div>`;
+      }).join('');
+
+      $('dr-provenance').innerHTML = `
+        <div><strong>Category Intensities</strong><div style="margin-top:6px;">${catBreakdown}</div></div>
+        ${row.reviewNote ? `<div class="alert alert-amber" style="margin:10px 0 0;"><strong>Audit Note:</strong> ${esc(row.reviewNote)}</div>` : ''}
+        ${row.detectionMethod ? `<div style="font-size:12px;color:var(--muted);margin-top:8px;">Detection method: <code>${esc(row.detectionMethod)}</code>${row.audioLanguage ? ` · Audio lang: <code>${esc(row.audioLanguage)}</code>` : ''}</div>` : ''}
+        <div style="margin-top:10px;"><strong>Supporting Evidence (${(row.evidenceIds || []).length})</strong>${evCards}</div>
+      `;
+
+      if (row.occurrences && row.occurrences.length) {
+        $('dr-occurrences').innerHTML = `
+          <div><strong>Individual Occurrences (${row.occurrences.length})</strong>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+            ${row.occurrences.map(o => `<span class="badge badge-sky">${esc(o.timeFrame)} · ${esc(CAT_LABELS[o.subtype] || o.subtype)} (${esc(INT_LABELS[o.intensity] || o.intensity)})</span>`).join('')}
+          </div></div>`;
+      } else {
+        $('dr-occurrences').innerHTML = '';
+      }
+
+      $('dr-start').value = row.startSeconds != null ? fmtClock(row.startSeconds) : '';
+      $('dr-end').value = row.endSeconds != null ? fmtClock(row.endSeconds) : '';
+      $('dr-tstat').value = row.timingStatus || 'approximate';
+      $('dr-sit').value = row.situation || '';
+      $('dr-reason').value = row.reason || '';
+      $('dr-int').value = row.intensity || 'moderate';
+      $('ev-drawer').classList.add('open');
+    }
+
+    $('dr-close').addEventListener('click', () => $('ev-drawer').classList.remove('open'));
+    $('ev-drawer').addEventListener('click', e => { if (e.target === $('ev-drawer')) $('ev-drawer').classList.remove('open'); });
+
+    $('dr-save-rev').addEventListener('click', async () => {
+      if (!currentGuide || !drawerEventId) return;
+      const row = (currentGuide.rows || []).find(r => r.id === drawerEventId);
+      const tstat = $('dr-tstat').value;
+      const sVal = tstat === 'unknown' ? null : parseClock($('dr-start').value);
+      const eVal = tstat === 'unknown' ? null : parseClock($('dr-end').value);
+      if (tstat !== 'unknown' && (sVal == null || eVal == null || Number.isNaN(sVal) || Number.isNaN(eVal) || eVal <= sVal)) {
+        toast('Enter valid Start and End times (HH:MM:SS) where End > Start', true);
+        return;
+      }
+      const newInt = $('dr-int').value;
+      const updatedCats = (row?.categories || [{ category: 'mature_themes', intensity: newInt }]).map((c, idx) =>
+        idx === 0 ? { ...c, intensity: newInt } : c
+      );
+      try {
+        currentGuide = await api(`/api/guides/${currentGuide.id}/events/${encodeURIComponent(drawerEventId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            startSeconds: sVal,
+            endSeconds: eVal,
+            timingStatus: tstat,
+            situation: $('dr-sit').value.trim(),
+            reason: $('dr-reason').value.trim(),
+            categories: updatedCats,
+            reviewStatus: 'reviewed',
+            author: $('dr-author').value.trim() || 'Parent',
+          }),
+        });
+        $('ev-drawer').classList.remove('open');
+        renderGuideDetail();
+        await refreshGuides(currentGuide.id);
+        toast('Human correction saved (locked across regenerations)');
+      } catch (e) { toast(e.message, true); }
+    });
+
+    $('dr-del-row').addEventListener('click', async () => {
+      if (!currentGuide || !drawerEventId || !confirm('Remove this row from the guide?')) return;
+      try {
+        currentGuide = await api(`/api/guides/${currentGuide.id}/events/${encodeURIComponent(drawerEventId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ deleted: true, author: $('dr-author').value.trim() || 'Parent' }),
+        });
+        $('ev-drawer').classList.remove('open');
+        renderGuideDetail();
+        toast('Row removed (persisted in revision history)');
+      } catch (e) { toast(e.message, true); }
+    });
+
+    // Title Resolver (TMDB + IMDb)
+    async function resolveGuideTitle() {
+      const q = $('g-title').value.trim();
+      const imdb = $('g-imdb').value.trim();
+      if (!q && !imdb) { toast('Enter a movie or series title first', true); return; }
+      const dd = $('g-imdb-dropdown');
+      dd.innerHTML = '<div style="padding:10px 12px;color:var(--muted);font-size:12.5px;">Resolving title…</div>';
+      dd.classList.add('open');
+      try {
+        const params = new URLSearchParams({ q, type: $('g-type').value });
+        if ($('g-year').value) params.set('year', $('g-year').value);
+        if (imdb) params.set('imdb', imdb);
+        if ($('g-type').value === 'episode' && $('g-season').value && $('g-episode').value) {
+          params.set('season', $('g-season').value); params.set('episode', $('g-episode').value);
+        }
+        const res = await api('/api/resolve-title?' + params.toString());
+        if (res.status === 'ambiguous' && res.candidates?.length) {
+          dd.innerHTML = res.candidates.map(c => `
+            <button type="button" class="imdb-item" data-title="${esc(c.title)}" data-year="${esc(c.releaseYear || '')}" data-imdb="${esc(c.imdb || '')}">
+              <span><strong>${esc(c.title)}</strong> ${c.releaseYear ? `(${esc(c.releaseYear)})` : ''}</span>
+              <span class="badge badge-amber">${esc(c.imdb || ('TMDB ' + c.tmdbId))}</span>
+            </button>`).join('');
+          dd.querySelectorAll('.imdb-item').forEach(b => b.addEventListener('click', () => {
+            $('g-title').value = b.dataset.title;
+            if (b.dataset.year) $('g-year').value = b.dataset.year;
+            if (b.dataset.imdb) $('g-imdb').value = b.dataset.imdb;
+            dd.classList.remove('open');
+          }));
+        } else if (res.status === 'resolved' && res.media) {
+          const m = res.media;
+          $('g-title').value = m.title || q;
+          if (m.releaseYear) $('g-year').value = m.releaseYear;
+          if (m.imdb) $('g-imdb').value = m.imdb;
+          if (m.episodeTitle) $('g-eptitle').value = m.episodeTitle;
+          if (m.runtimeSeconds) $('g-runtime').value = Math.round(m.runtimeSeconds / 60);
+          dd.classList.remove('open');
+          toast(`Resolved: ${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${m.runtimeSeconds ? ' · ' + Math.round(m.runtimeSeconds / 60) + ' min' : ''}`);
+        } else {
+          dd.classList.remove('open');
+        }
+      } catch (e) { dd.classList.remove('open'); toast(e.message, true); }
+    }
+    $('g-resolve-btn').addEventListener('click', resolveGuideTitle);
+    document.addEventListener('click', e => { if (!e.target.closest('.imdb-wrap')) { $('g-imdb-dropdown').classList.remove('open'); $('imdb-dropdown').classList.remove('open'); } });
+
+    // Async Job Runner UI
+    function updateStepper(stage) {
+      $('g-stepper').classList.remove('hidden');
+      const curIdx = STEP_ORDER.indexOf(stage === 'partial' ? 'ready' : stage);
+      document.querySelectorAll('#g-stepper .step-item').forEach(el => {
+        const idx = STEP_ORDER.indexOf(el.dataset.step);
+        el.classList.remove('done', 'active');
+        if (curIdx >= 0 && idx < curIdx) el.classList.add('done');
+        else if (idx === curIdx) el.classList.add(stage === 'ready' || stage === 'partial' ? 'done' : 'active');
+      });
+    }
+
+    async function startGeneration(forceRefresh = false, overrideMedia = null) {
+      $('g-ambiguous-box').classList.add('hidden');
+      $('g-error-box').classList.add('hidden');
+      const assets = [];
+      if (uploadedSubText.trim()) {
+        assets.push({
+          kind: 'subtitle',
+          title: uploadedSubName || 'Uploaded Subtitle',
+          text: uploadedSubText,
+          verifiedEdition: $('g-sub-exact').checked,
+        });
+      }
+      if ($('g-notes-evidence').value.trim()) {
+        assets.push({
+          kind: 'notes',
+          title: 'User-Supplied Parental Guide Notes',
+          text: $('g-notes-evidence').value.trim(),
+        });
+      }
+      const req = overrideMedia ? { ...overrideMedia } : {
+        mediaType: $('g-type').value,
+        title: $('g-title').value.trim(),
+        releaseYear: $('g-year').value ? Number($('g-year').value) : null,
+        mediaId: $('g-imdb').value.trim() || null,
+        seasonNumber: $('g-type').value === 'episode' && $('g-season').value !== '' ? Number($('g-season').value) : null,
+        episodeNumber: $('g-type').value === 'episode' && $('g-episode').value !== '' ? Number($('g-episode').value) : null,
+        episodeTitle: $('g-eptitle').value.trim() || null,
+        edition: $('g-edition').value.trim() || null,
+        runtimeSeconds: $('g-runtime').value ? Number($('g-runtime').value) * 60 : null,
+        audienceAge: Number($('g-age').value) || 13,
+      };
+      req.model = $('g-model').value.trim() || undefined;
+      req.fetchSubtitles = $('g-opt-subs').checked;
+      req.useWebSearch = $('g-opt-web').checked;
+      req.useJev = $('g-opt-jev').checked;
+      req.forceRefresh = forceRefresh || $('g-opt-refresh').checked;
+      if (assets.length) req.evidenceAssets = assets;
+
+      try {
+        $('g-generate-btn').disabled = true;
+        $('g-cancel-btn').classList.remove('hidden');
+        updateStepper('identifying_title');
+        $('g-job-status-text').textContent = 'Starting generation job…';
+        const res = await api('/api/guides/generate', { method: 'POST', body: JSON.stringify(req) });
+        if (res.cached && res.guide) {
+          finishJobUi();
+          updateStepper('ready');
+          currentGuide = res.guide;
+          renderGuideDetail();
+          await refreshGuides(res.guide.id);
+          toast('Loaded cached Content Guide (check Force Refresh to re-run)');
+          return;
+        }
+        activeJobId = res.job.id;
+        pollJob(activeJobId);
+      } catch (e) {
+        finishJobUi();
+        $('g-error-box').textContent = e.message;
+        $('g-error-box').classList.remove('hidden');
+      }
+    }
+
+    function finishJobUi() {
+      clearTimeout(jobPollTimer);
+      activeJobId = null;
+      $('g-generate-btn').disabled = false;
+      $('g-cancel-btn').classList.add('hidden');
+    }
+
+    async function pollJob(jobId) {
+      try {
+        const res = await api('/api/jobs/' + jobId);
+        const job = res.job;
+        $('g-job-status-text').textContent = job.stageLabel || job.status;
+        if (STEP_ORDER.includes(job.stage) || job.stage === 'partial') updateStepper(job.stage);
+
+        if (job.status === 'ready' || job.status === 'partial') {
+          finishJobUi();
+          updateStepper('ready');
+          if (res.guide) {
+            currentGuide = res.guide;
+            renderGuideDetail();
+            await refreshGuides(res.guide.id);
+          }
+          toast(job.status === 'partial' ? 'Guide ready (partial coverage — see notes)' : 'Content Guide ready!');
+          return;
+        }
+        if (job.status === 'ambiguous') {
+          finishJobUi();
+          const box = $('g-ambiguous-box');
+          box.innerHTML = `<strong>${esc(job.errorMessage || 'Ambiguous title')}</strong><div class="toolbar" style="margin-top:8px;">` +
+            (job.candidates || []).map(c =>
+              `<button type="button" class="btn btn-sm amb-pick" data-title="${esc(c.title)}" data-year="${esc(c.releaseYear || '')}" data-imdb="${esc(c.imdb || '')}">${esc(c.title)} (${esc(c.releaseYear || '?')}) ${c.imdb ? '· ' + esc(c.imdb) : ''}</button>`
+            ).join('') + '</div>';
+          box.classList.remove('hidden');
+          box.querySelectorAll('.amb-pick').forEach(b => b.addEventListener('click', () => {
+            $('g-title').value = b.dataset.title;
+            if (b.dataset.year) $('g-year').value = b.dataset.year;
+            if (b.dataset.imdb) $('g-imdb').value = b.dataset.imdb;
+            startGeneration(false);
+          }));
+          return;
+        }
+        if (job.status === 'failed' || job.status === 'cancelled') {
+          finishJobUi();
+          $('g-error-box').textContent = `[${job.errorCode || job.status}] ${job.errorMessage || 'Generation did not complete.'}`;
+          $('g-error-box').classList.remove('hidden');
+          return;
+        }
+        jobPollTimer = setTimeout(() => pollJob(jobId), 1100);
+      } catch (e) {
+        finishJobUi();
+        $('g-error-box').textContent = e.message;
+        $('g-error-box').classList.remove('hidden');
+      }
+    }
+
+    $('g-generate-btn').addEventListener('click', () => startGeneration(false));
+    $('g-cancel-btn').addEventListener('click', async () => {
+      if (!activeJobId) return;
+      await api(`/api/jobs/${activeJobId}/cancel`, { method: 'POST', body: '{}' });
+      finishJobUi();
+      $('g-job-status-text').textContent = 'Cancelled';
+      toast('Generation cancelled');
+    });
+    $('g-new-btn').addEventListener('click', () => {
+      currentGuide = null;
+      $('guide-detail-card').classList.add('hidden');
+      $('g-title').focus();
+      renderGuideSidebar();
+    });
+    $('g-search').addEventListener('input', renderGuideSidebar);
+    document.querySelectorAll('[data-gtype]').forEach(p => {
+      p.addEventListener('click', () => {
+        document.querySelectorAll('[data-gtype]').forEach(x => x.classList.remove('active'));
+        p.classList.add('active');
+        gFilterType = p.dataset.gtype;
+        renderGuideSidebar();
+      });
+    });
+
+    $('gd-refresh-btn').addEventListener('click', () => {
+      if (!currentGuide) return;
+      const m = currentGuide.media;
+      startGeneration(true, {
+        existingGuideId: currentGuide.id,
+        mediaType: m.type, title: m.title, releaseYear: m.releaseYear, mediaId: m.imdb || m.id,
+        seasonNumber: m.seasonNumber, episodeNumber: m.episodeNumber, episodeTitle: m.episodeTitle,
+        edition: m.edition, runtimeSeconds: m.runtimeSeconds, audienceAge: currentGuide.audienceAge,
+      });
+    });
+    $('gd-delete-btn').addEventListener('click', async () => {
+      if (!currentGuide || !confirm('Delete this saved Content Guide and its human revisions?')) return;
+      await api('/api/guides/' + currentGuide.id, { method: 'DELETE' });
+      currentGuide = null;
+      $('guide-detail-card').classList.add('hidden');
+      await refreshGuides();
+      toast('Content Guide deleted');
+    });
+
+    // Publish Guide -> Kodi Filter Sheet Modal
+    $('gd-publish-btn').addEventListener('click', () => {
+      if (!currentGuide) return;
+      $('pub-flag-rel').checked = $('gd-flag-rel').checked;
+      $('publish-modal').classList.add('open');
+    });
+    $('pub-cancel').addEventListener('click', () => $('publish-modal').classList.remove('open'));
+    $('pub-submit').addEventListener('click', async () => {
+      if (!currentGuide) return;
+      try {
+        const created = await api(`/api/guides/${currentGuide.id}/publish-filter`, {
+          method: 'POST',
+          body: JSON.stringify({
+            version_label: $('pub-ver').value.trim() || 'Standard',
+            include_visual: $('pub-inc-vis').checked,
+            include_language: $('pub-inc-lang').checked,
+            min_visual_intensity: $('pub-min-vis').value,
+            min_language_intensity: $('pub-min-lang').value,
+            flag_religious_disrespect_any: $('pub-flag-rel').checked,
+            include_approximate: $('pub-inc-approx').checked,
+            preview_padding_seconds: Number($('pub-pad').value) || 0,
+          }),
+        });
+        $('publish-modal').classList.remove('open');
+        await refreshLibrary(created.id);
+        switchView('sheets');
+        toast(`Published "${created.version_label}" for Kodi (.mcf ready!)`);
+      } catch (e) { toast(e.message, true); }
+    });
+
+    // =========================================================================
+    // VIEW 2: KODI FILTER SHEETS (.mcf) — Full 19-Category Editor
+    // =========================================================================
+    let sheets = [];
+    let filterType = 'all';
+    let currentId = null;
+    let rows = [];
 
     function renderSidebar() {
       const q = $('search-input').value.trim().toLowerCase();
@@ -638,9 +1794,7 @@
             </div>
           </button>`;
       }).join('');
-      list.querySelectorAll('.sheet-card').forEach(btn => {
-        btn.addEventListener('click', () => loadSheet(btn.dataset.id));
-      });
+      list.querySelectorAll('.sheet-card').forEach(btn => btn.addEventListener('click', () => loadSheet(btn.dataset.id)));
     }
 
     function updateStats() {
@@ -661,7 +1815,6 @@
         updateStats();
         return;
       }
-      const catLabel = Object.fromEntries(CATEGORIES);
       tbody.innerHTML = rows.map((r, i) => {
         const cats = Array.isArray(r.categories) && r.categories.length ? r.categories : [r.category || 'other'];
         r.categories = cats;
@@ -675,12 +1828,12 @@
           <td><input class="cell f-reason" value="${esc(r.reason)}" placeholder="Reason for concern"></td>
           <td class="cat-cell">
             <button type="button" class="cat-trigger f-cat-btn" title="Select one or more categories">
-              ${cats.map(c => `<span class="cat-chip">${esc(catLabel[c] || c)}</span>`).join('')}
+              ${cats.map(c => `<span class="cat-chip">${esc(CAT_LABELS[c] || c)}</span>`).join('')}
             </button>
           </td>
           <td>
-            <select class="cell f-int int-${esc(r.intensity || 'moderate')}">
-              ${INTENSITIES.map(([val, lbl]) => `<option value="${val}" ${(r.intensity || 'moderate') === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+            <select class="cell f-int">
+              ${SHEET_INTENSITIES.map(([val, lbl]) => `<option value="${val}" ${(r.intensity || 'moderate') === val ? 'selected' : ''}>${lbl}</option>`).join('')}
             </select>
           </td>
           <td>
@@ -696,16 +1849,11 @@
       tbody.querySelectorAll('tr').forEach(tr => {
         const idx = Number(tr.dataset.idx);
         const row = rows[idx];
-        tr.querySelector('.f-en').addEventListener('change', e => {
-          row.enabled = e.target.checked;
-          tr.classList.toggle('disabled-row', !row.enabled);
-          updateStats();
-        });
+        tr.querySelector('.f-en').addEventListener('change', e => { row.enabled = e.target.checked; tr.classList.toggle('disabled-row', !row.enabled); updateStats(); });
         const updateTimes = () => {
-          const s = parseClock(tr.querySelector('.f-start').value);
-          const e = parseClock(tr.querySelector('.f-end').value);
-          if (!Number.isNaN(s)) row.start = s;
-          if (!Number.isNaN(e)) row.end = e;
+          const s = parseClock(tr.querySelector('.f-start').value), e = parseClock(tr.querySelector('.f-end').value);
+          if (s != null && !Number.isNaN(s)) row.start = s;
+          if (e != null && !Number.isNaN(e)) row.end = e;
           tr.querySelector('.dur-pill').textContent = fmtDur(row.end - row.start);
           updateStats();
         };
@@ -713,19 +1861,10 @@
         tr.querySelector('.f-end').addEventListener('change', updateTimes);
         tr.querySelector('.f-sit').addEventListener('input', e => { row.situation = e.target.value; });
         tr.querySelector('.f-reason').addEventListener('input', e => { row.reason = e.target.value; });
-        tr.querySelector('.f-cat-btn').addEventListener('click', e => {
-          e.stopPropagation();
-          openCatPopover(idx, e.currentTarget);
-        });
-        tr.querySelector('.f-int').addEventListener('change', e => {
-          row.intensity = e.target.value;
-          e.target.className = 'cell f-int int-' + row.intensity;
-        });
+        tr.querySelector('.f-cat-btn').addEventListener('click', e => { e.stopPropagation(); openCatPopover(idx, e.currentTarget); });
+        tr.querySelector('.f-int').addEventListener('change', e => { row.intensity = e.target.value; });
         tr.querySelector('.f-act').addEventListener('change', e => { row.action = e.target.value; updateStats(); });
-        tr.querySelector('.f-del').addEventListener('click', () => {
-          rows.splice(idx, 1);
-          renderRows();
-        });
+        tr.querySelector('.f-del').addEventListener('click', () => { rows.splice(idx, 1); renderRows(); });
       });
       updateStats();
     }
@@ -734,37 +1873,31 @@
     function openCatPopover(rowIdx, anchorEl) {
       const pop = $('cat-popover');
       if (activeCatRow === rowIdx && pop.classList.contains('open')) {
-        pop.classList.remove('open');
-        activeCatRow = null;
-        return;
+        pop.classList.remove('open'); activeCatRow = null; return;
       }
       activeCatRow = rowIdx;
       const row = rows[rowIdx];
-      const current = new Set(row.categories || ['other']);
-      pop.innerHTML = CATEGORIES.map(([val, lbl]) => `
-        <label class="cat-opt">
-          <input type="checkbox" value="${val}" ${current.has(val) ? 'checked' : ''}>
-          <span>${esc(lbl)}</span>
-        </label>`).join('');
+      const current = new Set(row.categories || ['mature_themes']);
+      pop.innerHTML =
+        '<div class="cat-group-hdr">Visual &amp; Thematic</div>' +
+        VISUAL_CATS.map(([val, lbl]) => `<label class="cat-opt"><input type="checkbox" value="${val}" ${current.has(val) ? 'checked' : ''}><span>${esc(lbl)}</span></label>`).join('') +
+        '<div class="cat-group-hdr">Language</div>' +
+        LANG_CATS.map(([val, lbl]) => `<label class="cat-opt"><input type="checkbox" value="${val}" ${current.has(val) ? 'checked' : ''}><span>${esc(lbl)}</span></label>`).join('');
       const rect = anchorEl.getBoundingClientRect();
-      const top = Math.min(window.innerHeight - 290, rect.bottom + 4);
-      const left = Math.min(window.innerWidth - 220, Math.max(8, rect.left));
-      pop.style.top = Math.max(8, top) + 'px';
-      pop.style.left = left + 'px';
+      pop.style.top = Math.max(8, Math.min(window.innerHeight - 350, rect.bottom + 4)) + 'px';
+      pop.style.left = Math.min(window.innerWidth - 250, Math.max(8, rect.left)) + 'px';
       pop.classList.add('open');
       pop.querySelectorAll('input[type="checkbox"]').forEach(cb => {
         cb.addEventListener('change', () => {
           const picked = Array.from(pop.querySelectorAll('input:checked')).map(x => x.value);
-          row.categories = picked.length ? picked : ['other'];
-          const catLabel = Object.fromEntries(CATEGORIES);
-          anchorEl.innerHTML = row.categories.map(c => `<span class="cat-chip">${esc(catLabel[c] || c)}</span>`).join('');
+          row.categories = picked.length ? picked : ['mature_themes'];
+          anchorEl.innerHTML = row.categories.map(c => `<span class="cat-chip">${esc(CAT_LABELS[c] || c)}</span>`).join('');
         });
       });
     }
     document.addEventListener('click', e => {
       if (!e.target.closest('#cat-popover') && !e.target.closest('.f-cat-btn')) {
-        $('cat-popover').classList.remove('open');
-        activeCatRow = null;
+        $('cat-popover').classList.remove('open'); activeCatRow = null;
       }
     });
 
@@ -778,10 +1911,7 @@
         if (show) { a.href = `/api/filters/${id}.${ext}`; a.setAttribute('download', ''); }
       }
     }
-
-    function toggleEpisodeFields() {
-      $('episode-fields').style.display = $('f-type').value === 'episode' ? '' : 'none';
-    }
+    function toggleEpisodeFields() { $('episode-fields').style.display = $('f-type').value === 'episode' ? '' : 'none'; }
 
     function populateForm(sheet) {
       currentId = sheet ? sheet.id : null;
@@ -801,7 +1931,7 @@
       $('f-refdesc').value = sheet?.reference_desc || '';
       rows = (sheet?.segments || []).map(s => ({
         ...s,
-        categories: Array.isArray(s.categories) && s.categories.length ? [...s.categories] : [s.category || 'other'],
+        categories: Array.isArray(s.categories) && s.categories.length ? [...s.categories] : [s.category || 'mature_themes'],
         intensity: s.intensity || 'moderate',
       }));
       toggleEpisodeFields();
@@ -835,7 +1965,6 @@
       if (selectId) await loadSheet(selectId);
       else if (!currentId && sheets.length) await loadSheet(sheets[0].id);
     }
-
     async function loadSheet(id) {
       try { populateForm(await api('/api/filters/' + id)); }
       catch (e) { toast(e.message, true); }
@@ -843,9 +1972,9 @@
 
     $('f-type').addEventListener('change', toggleEpisodeFields);
     $('search-input').addEventListener('input', renderSidebar);
-    document.querySelectorAll('.pill').forEach(p => {
+    document.querySelectorAll('[data-type]').forEach(p => {
       p.addEventListener('click', () => {
-        document.querySelectorAll('.pill').forEach(x => x.classList.remove('active'));
+        document.querySelectorAll('[data-type]').forEach(x => x.classList.remove('active'));
         p.classList.add('active');
         filterType = p.dataset.type;
         renderSidebar();
@@ -854,29 +1983,21 @@
 
     $('new-btn').addEventListener('click', () => {
       populateForm(null);
-      rows = [{ start: 0, end: 60, situation: '', reason: '', categories: ['other'], intensity: 'moderate', action: 'skip', enabled: true }];
+      rows = [{ start: 0, end: 60, situation: '', reason: '', categories: ['mature_themes'], intensity: 'moderate', action: 'skip', enabled: true }];
       renderRows();
       $('f-title').focus();
     });
-
     $('add-row-btn').addEventListener('click', () => {
       const lastEnd = rows.length ? rows[rows.length - 1].end : 0;
-      rows.push({ start: lastEnd, end: lastEnd + 60, situation: '', reason: '', categories: ['other'], intensity: 'moderate', action: 'skip', enabled: true });
+      rows.push({ start: lastEnd, end: lastEnd + 60, situation: '', reason: '', categories: ['mature_themes'], intensity: 'moderate', action: 'skip', enabled: true });
       renderRows();
     });
-
-    $('sort-btn').addEventListener('click', () => {
-      rows.sort((a, b) => a.start - b.start || a.end - b.end);
-      renderRows();
-      toast('Sorted chronologically');
-    });
-
+    $('sort-btn').addEventListener('click', () => { rows.sort((a, b) => a.start - b.start || a.end - b.end); renderRows(); toast('Sorted chronologically'); });
     document.querySelectorAll('[data-min-int]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const minRank = INTENSITY_RANK[btn.dataset.minInt] ?? 0;
-        rows.forEach(r => { r.enabled = (INTENSITY_RANK[r.intensity || 'moderate'] ?? 1) >= minRank; });
-        renderRows();
-        toast(`Enabled ${btn.textContent} rows`);
+        const minRank = INT_RANK[btn.dataset.minInt] ?? 0;
+        rows.forEach(r => { r.enabled = (INT_RANK[r.intensity || 'moderate'] ?? 1) >= minRank; });
+        renderRows(); toast(`Enabled ${btn.textContent} rows`);
       });
     });
 
@@ -891,25 +2012,16 @@
       } catch (e) { toast(e.message, true); }
     });
 
-    // Age-Group Version Modal
-    $('age-version-btn').addEventListener('click', () => {
-      $('custom-ver-name').value = '';
-      $('version-modal').classList.add('open');
-    });
+    $('age-version-btn').addEventListener('click', () => { $('custom-ver-name').value = ''; $('version-modal').classList.add('open'); });
     $('close-version-btn').addEventListener('click', () => $('version-modal').classList.remove('open'));
     const cloneAsVersion = async (verName, minInt = null) => {
       try {
         const payload = collectPayload();
         payload.version_label = verName;
         if (minInt !== null) {
-          const minRank = INTENSITY_RANK[minInt] ?? 0;
-          payload.segments = payload.segments.map(s => ({
-            ...s,
-            enabled: (INTENSITY_RANK[s.intensity || 'moderate'] ?? 1) >= minRank,
-          }));
-          if (!payload.segments.some(s => s.enabled) && payload.segments.length) {
-            payload.segments[0].enabled = true;
-          }
+          const minRank = INT_RANK[minInt] ?? 0;
+          payload.segments = payload.segments.map(s => ({ ...s, enabled: (INT_RANK[s.intensity || 'moderate'] ?? 1) >= minRank }));
+          if (!payload.segments.some(s => s.enabled) && payload.segments.length) payload.segments[0].enabled = true;
         }
         const created = await api('/api/filters', { method: 'POST', body: JSON.stringify(payload) });
         $('version-modal').classList.remove('open');
@@ -917,79 +2029,57 @@
         toast(`Created version "${verName}"`);
       } catch (e) { toast(e.message, true); }
     };
-    document.querySelectorAll('.preset-btn').forEach(btn => {
-      btn.addEventListener('click', () => cloneAsVersion(btn.dataset.ver, btn.dataset.min));
-    });
+    document.querySelectorAll('.preset-btn').forEach(btn => btn.addEventListener('click', () => cloneAsVersion(btn.dataset.ver, btn.dataset.min)));
     $('create-custom-ver-btn').addEventListener('click', () => {
       const name = $('custom-ver-name').value.trim();
       if (!name) { toast('Enter a version name first', true); return; }
       cloneAsVersion(name, null);
     });
-
     $('delete-btn').addEventListener('click', async () => {
       if (!currentId || !confirm('Delete this saved filter version?')) return;
       try {
         await api('/api/filters/' + currentId, { method: 'DELETE' });
-        currentId = null;
-        await refreshLibrary();
+        currentId = null; await refreshLibrary();
         if (!sheets.length) populateForm(null);
         toast('Deleted filter sheet');
       } catch (e) { toast(e.message, true); }
     });
 
-    // IMDb Lookup
-    const runImdbLookup = async () => {
+    $('imdb-search-btn').addEventListener('click', async () => {
       const q = $('f-title').value.trim();
-      if (q.length < 2) { toast('Type at least 2 letters of the title first', true); return; }
+      if (q.length < 2) { toast('Type at least 2 letters first', true); return; }
       const dd = $('imdb-dropdown');
-      dd.innerHTML = '<div style="padding:10px 12px;color:var(--muted);font-size:12.5px;">Searching IMDb...</div>';
+      dd.innerHTML = '<div style="padding:10px 12px;color:var(--muted);font-size:12.5px;">Searching IMDb…</div>';
       dd.classList.add('open');
       try {
         const data = await api('/api/imdb-search?q=' + encodeURIComponent(q));
         const items = data.results || [];
-        if (!items.length) {
-          dd.innerHTML = '<div style="padding:10px 12px;color:var(--dim);font-size:12.5px;">No IMDb matches found.</div>';
-          return;
-        }
-        dd.innerHTML = items.map(it => `
+        dd.innerHTML = items.length ? items.map(it => `
           <button type="button" class="imdb-item" data-imdb="${esc(it.imdb)}" data-title="${esc(it.title)}" data-year="${esc(it.year || '')}" data-type="${esc(it.media_type)}">
             <span><strong>${esc(it.title)}</strong> ${it.year ? `(${esc(it.year)})` : ''}</span>
             <span class="badge badge-teal">${esc(it.imdb)}</span>
-          </button>`).join('');
-        dd.querySelectorAll('.imdb-item').forEach(btn => {
-          btn.addEventListener('click', () => {
-            $('f-title').value = btn.dataset.title;
-            if (btn.dataset.year) $('f-year').value = btn.dataset.year;
-            $('f-imdb').value = btn.dataset.imdb;
-            $('f-type').value = btn.dataset.type;
-            toggleEpisodeFields();
-            dd.classList.remove('open');
-          });
-        });
+          </button>`).join('') : '<div style="padding:10px 12px;color:var(--dim);font-size:12.5px;">No IMDb matches found.</div>';
+        dd.querySelectorAll('.imdb-item').forEach(btn => btn.addEventListener('click', () => {
+          $('f-title').value = btn.dataset.title;
+          if (btn.dataset.year) $('f-year').value = btn.dataset.year;
+          $('f-imdb').value = btn.dataset.imdb;
+          $('f-type').value = btn.dataset.type;
+          toggleEpisodeFields(); dd.classList.remove('open');
+        }));
       } catch { dd.classList.remove('open'); }
-    };
-    $('imdb-search-btn').addEventListener('click', runImdbLookup);
-    document.addEventListener('click', e => { if (!e.target.closest('.imdb-wrap')) $('imdb-dropdown').classList.remove('open'); });
+    });
 
-    // Paste Modal
     $('open-paste-btn').addEventListener('click', () => { $('paste-modal').classList.add('open'); $('paste-text').focus(); });
     $('close-paste-btn').addEventListener('click', () => $('paste-modal').classList.remove('open'));
     $('run-paste-btn').addEventListener('click', async () => {
       try {
-        const res = await api('/api/parse-table', {
-          method: 'POST',
-          body: JSON.stringify({ text: $('paste-text').value, two_part_mode: $('paste-mode').value }),
-        });
-        if ($('paste-replace').checked) rows = res.segments;
-        else rows = rows.concat(res.segments);
-        renderRows();
-        $('paste-modal').classList.remove('open');
-        const note = res.interpreted_two_part_as_hm ? ' (2-part times read as HH:MM)' : '';
-        toast(`Imported ${res.segments.length} rows${note}`);
+        const res = await api('/api/parse-table', { method: 'POST', body: JSON.stringify({ text: $('paste-text').value, two_part_mode: $('paste-mode').value }) });
+        rows = $('paste-replace').checked ? res.segments : rows.concat(res.segments);
+        renderRows(); $('paste-modal').classList.remove('open');
+        toast(`Imported ${res.segments.length} rows${res.interpreted_two_part_as_hm ? ' (2-part times read as HH:MM)' : ''}`);
       } catch (e) { toast(e.message, true); }
     });
 
-    // MCF Preview Modal
     $('preview-mcf-btn').addEventListener('click', async () => {
       if (!currentId) { toast('Save this filter first to preview its .mcf URL', true); return; }
       try {
@@ -1003,6 +2093,9 @@
       navigator.clipboard?.writeText($('preview-code').textContent).then(() => toast('Copied .mcf content'));
     });
 
+    // Boot
+    loadConfig();
+    refreshGuides().catch(() => {});
     refreshLibrary().catch(e => toast(e.message, true));
   })();
   </script>

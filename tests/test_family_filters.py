@@ -1253,8 +1253,8 @@ class KodiIntegration(unittest.TestCase):
         self.assertEqual(self.control.dialog.input.call_args[1]['defaultt'], '2')
         reviews = self.control.dialog.textviewer.call_args_list
         self.assertEqual(len(reviews), 2)
-        self.assertIn('SKIP 12.000 - 17.000', reviews[0][0][1])
-        self.assertIn('SKIP 9.500 - 14.500', reviews[1][0][1])
+        self.assertIn('SKIP 00:00:12 - 00:00:17 (12.000 - 17.000 seconds)', reviews[0][0][1])
+        self.assertIn('SKIP 00:00:09 - 00:00:14 (9.500 - 14.500 seconds)', reviews[1][0][1])
         self.control.setSetting.assert_not_called()
         self.assertEqual(self.values['family.scene_offset'], '2')
         self.control.dialog.yesnocustom.side_effect = None

@@ -1,4 +1,11 @@
-"""Thread-safe SQLite storage for Filter Studio (Railway Volume friendly)."""
+"""Thread-safe SQLite storage for Filter Studio (Railway Volume friendly).
+
+Persists:
+  - filter_sheets: Kodi-ready MCF/EDL/SKP filter versions
+  - content_guides: Canonical AI Content Guides with provenance & language summaries
+  - guide_revisions: Human corrections that survive guide regenerations
+  - guide_jobs: Async background generation job tracking
+"""
 from contextlib import closing
 import json
 from pathlib import Path
@@ -19,7 +26,7 @@ from formats import (
 
 
 def validate_sheet(payload):
-    """Validate and normalize a filter sheet payload (supports age-group versions & 5-level intensity)."""
+    """Validate and normalize a filter sheet payload (supports age-group versions & multi-categories)."""
     if not isinstance(payload, dict):
         raise ValueError('JSON object required')
     title = str(payload.get('title') or '').strip()[:160]
@@ -119,7 +126,7 @@ class FilterStore:
             self._seed_if_empty()
 
     def _connect(self):
-        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+        conn = sqlite3.connect(str(self.db_path), timeout=8.0)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA journal_mode=WAL')
         return conn
@@ -151,6 +158,61 @@ class FilterStore:
                 conn.execute("ALTER TABLE filter_sheets ADD COLUMN version_label TEXT NOT NULL DEFAULT 'Standard'")
             conn.execute('CREATE INDEX IF NOT EXISTS idx_sheets_imdb ON filter_sheets(imdb, media_type, season, episode)')
 
+            # Canonical AI Content Guides table (cache keyed by canonical identity + edition + language + schema + rubric)
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS content_guides (
+                    id TEXT PRIMARY KEY,
+                    cache_key TEXT UNIQUE NOT NULL,
+                    imdb TEXT,
+                    media_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    release_year INTEGER,
+                    season_number INTEGER,
+                    episode_number INTEGER,
+                    edition TEXT,
+                    language TEXT NOT NULL DEFAULT 'en',
+                    coverage TEXT NOT NULL,
+                    dialogue_coverage TEXT NOT NULL DEFAULT 'unavailable',
+                    guide_json TEXT NOT NULL,
+                    raw_response_json TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_guides_imdb ON content_guides(imdb, media_type, season_number, episode_number)')
+
+            # Human revisions per guide event (survive AI regenerations!)
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS guide_revisions (
+                    guide_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    patch_json TEXT NOT NULL,
+                    deleted INTEGER NOT NULL DEFAULT 0,
+                    author TEXT NOT NULL DEFAULT 'Parent',
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (guide_id, event_id)
+                )
+            ''')
+
+            # Async background guide generation jobs
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS guide_jobs (
+                    id TEXT PRIMARY KEY,
+                    cache_key TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    stage_label TEXT NOT NULL,
+                    request_json TEXT NOT NULL,
+                    guide_id TEXT,
+                    error_code TEXT,
+                    error_message TEXT,
+                    candidates_json TEXT,
+                    cancelled INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+            ''')
+
     def _seed_if_empty(self):
         with closing(self._connect()) as conn:
             count = conn.execute('SELECT COUNT(*) FROM filter_sheets').fetchone()[0]
@@ -158,6 +220,7 @@ class FilterStore:
             self.create(TITANIC_TEEN_STARTER)
             self.create(TITANIC_STARTER)
 
+    # --- Filter Sheets CRUD (Kodi .mcf/.edl/.skp) ---
     def _row_to_dict(self, row, include_segments=True):
         raw_segments = json.loads(row['segments_json'])
         segments = []
@@ -275,4 +338,218 @@ class FilterStore:
             return False
         with closing(self._connect()) as conn, conn:
             cur = conn.execute('DELETE FROM filter_sheets WHERE id = ?', (sheet_id,))
+            return cur.rowcount > 0
+
+    # --- Canonical AI Content Guides + Revisions + Jobs ---
+    def guide_count(self):
+        with closing(self._connect()) as conn:
+            return int(conn.execute('SELECT COUNT(*) FROM content_guides').fetchone()[0])
+
+    def _guide_summary(self, row):
+        data = json.loads(row['guide_json'])
+        rows = data.get('rows') or []
+        return {
+            'id': row['id'],
+            'cacheKey': row['cache_key'],
+            'imdb': row['imdb'],
+            'type': row['media_type'],
+            'title': row['title'],
+            'releaseYear': row['release_year'],
+            'seasonNumber': row['season_number'],
+            'episodeNumber': row['episode_number'],
+            'episodeTitle': (data.get('media') or {}).get('episodeTitle'),
+            'edition': row['edition'],
+            'language': row['language'],
+            'coverage': row['coverage'],
+            'dialogueCoverage': row['dialogue_coverage'],
+            'rowCount': len(rows),
+            'verifiedCount': sum(1 for r in rows if r.get('timingStatus') == 'verified'),
+            'languageRowCount': sum(1 for r in rows if r.get('isLanguageEvent')),
+            'generatedAt': data.get('generatedAt'),
+            'updatedAt': row['updated_at'],
+        }
+
+    def list_guides(self, imdb=None, media_type=None, query=None):
+        clauses, params = [], []
+        if imdb:
+            clauses.append('imdb = ?')
+            params.append(str(imdb).strip().lower())
+        if media_type in ('movie', 'episode'):
+            clauses.append('media_type = ?')
+            params.append(media_type)
+        if query:
+            like = '%' + str(query).strip().lower() + '%'
+            clauses.append('(LOWER(title) LIKE ? OR LOWER(COALESCE(imdb, "")) LIKE ? OR LOWER(COALESCE(edition, "")) LIKE ?)')
+            params.extend([like, like, like])
+        where = (' WHERE ' + ' AND '.join(clauses)) if clauses else ''
+        with closing(self._connect()) as conn:
+            rows = conn.execute('SELECT * FROM content_guides' + where + ' ORDER BY updated_at DESC', params).fetchall()
+        return [self._guide_summary(r) for r in rows]
+
+    def get_guide(self, guide_id):
+        if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(guide_id or '')):
+            return None
+        with closing(self._connect()) as conn:
+            row = conn.execute('SELECT * FROM content_guides WHERE id = ?', (guide_id,)).fetchone()
+        if not row:
+            return None
+        guide = json.loads(row['guide_json'])
+        guide['cacheKey'] = row['cache_key']
+        guide['revisionCount'] = len(self.list_revisions(guide_id))
+        return guide
+
+    def get_guide_by_cache_key(self, cache_key):
+        with closing(self._connect()) as conn:
+            row = conn.execute('SELECT * FROM content_guides WHERE cache_key = ?', (cache_key,)).fetchone()
+        if not row:
+            return None
+        guide = json.loads(row['guide_json'])
+        guide['cacheKey'] = row['cache_key']
+        return guide
+
+    def save_guide(self, cache_key, guide, raw_response=None):
+        now = time.time()
+        m = guide['media']
+        guide_id = guide['id']
+        with closing(self._connect()) as conn, conn:
+            existing = conn.execute('SELECT id, created_at FROM content_guides WHERE cache_key = ? OR id = ?',
+                                    (cache_key, guide_id)).fetchone()
+            created = existing['created_at'] if existing else now
+            if existing:
+                guide_id = existing['id']
+                guide = dict(guide, id=guide_id)
+            conn.execute('''
+                INSERT INTO content_guides (
+                    id, cache_key, imdb, media_type, title, release_year, season_number, episode_number,
+                    edition, language, coverage, dialogue_coverage, guide_json, raw_response_json,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    cache_key=excluded.cache_key,
+                    imdb=excluded.imdb,
+                    media_type=excluded.media_type,
+                    title=excluded.title,
+                    release_year=excluded.release_year,
+                    season_number=excluded.season_number,
+                    episode_number=excluded.episode_number,
+                    edition=excluded.edition,
+                    language=excluded.language,
+                    coverage=excluded.coverage,
+                    dialogue_coverage=excluded.dialogue_coverage,
+                    guide_json=excluded.guide_json,
+                    raw_response_json=excluded.raw_response_json,
+                    updated_at=excluded.updated_at
+            ''', (
+                guide_id, cache_key, m.get('imdb'), m.get('type') or 'movie', m['title'],
+                m.get('releaseYear'), m.get('seasonNumber'), m.get('episodeNumber'),
+                m.get('edition'), m.get('language') or 'en', guide['coverage'],
+                guide.get('dialogueCoverage') or 'unavailable',
+                json.dumps(guide), json.dumps(raw_response) if raw_response is not None else None,
+                created, now,
+            ))
+        return self.get_guide(guide_id)
+
+    def delete_guide(self, guide_id):
+        if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(guide_id or '')):
+            return False
+        with closing(self._connect()) as conn, conn:
+            conn.execute('DELETE FROM guide_revisions WHERE guide_id = ?', (guide_id,))
+            cur = conn.execute('DELETE FROM content_guides WHERE id = ?', (guide_id,))
+            return cur.rowcount > 0
+
+    def list_revisions(self, guide_id):
+        with closing(self._connect()) as conn:
+            rows = conn.execute('SELECT * FROM guide_revisions WHERE guide_id = ? ORDER BY updated_at ASC', (guide_id,)).fetchall()
+        return [
+            {
+                'guide_id': r['guide_id'],
+                'event_id': r['event_id'],
+                'patch': json.loads(r['patch_json']),
+                'deleted': bool(r['deleted']),
+                'author': r['author'],
+                'updated_at': r['updated_at'],
+            }
+            for r in rows
+        ]
+
+    def save_revision(self, guide_id, event_id, patch, deleted=False, author='Parent'):
+        now = time.time()
+        with closing(self._connect()) as conn, conn:
+            conn.execute('''
+                INSERT INTO guide_revisions (guide_id, event_id, patch_json, deleted, author, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guide_id, event_id) DO UPDATE SET
+                    patch_json=excluded.patch_json,
+                    deleted=excluded.deleted,
+                    author=excluded.author,
+                    updated_at=excluded.updated_at
+            ''', (guide_id, event_id, json.dumps(patch), 1 if deleted else 0, str(author or 'Parent')[:80], now))
+
+    # --- Async Jobs ---
+    def _job_to_dict(self, row):
+        return {
+            'id': row['id'],
+            'cacheKey': row['cache_key'],
+            'status': row['status'],
+            'stage': row['stage'],
+            'stageLabel': row['stage_label'],
+            'guideId': row['guide_id'],
+            'errorCode': row['error_code'],
+            'errorMessage': row['error_message'],
+            'candidates': json.loads(row['candidates_json']) if row['candidates_json'] else [],
+            'cancelled': bool(row['cancelled']),
+            'createdAt': row['created_at'],
+            'updatedAt': row['updated_at'],
+        }
+
+    def create_job(self, job_id, cache_key, request_payload, status='running', stage='queued',
+                   stage_label='Queued', guide_id=None):
+        now = time.time()
+        with closing(self._connect()) as conn, conn:
+            conn.execute('''
+                INSERT INTO guide_jobs (
+                    id, cache_key, status, stage, stage_label, request_json, guide_id,
+                    error_code, error_message, candidates_json, cancelled, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, ?)
+            ''', (job_id, cache_key, status, stage, stage_label, json.dumps(request_payload), guide_id, now, now))
+        return self.get_job(job_id)
+
+    def get_job(self, job_id):
+        if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(job_id or '')):
+            return None
+        with closing(self._connect()) as conn:
+            row = conn.execute('SELECT * FROM guide_jobs WHERE id = ?', (job_id,)).fetchone()
+        return self._job_to_dict(row) if row else None
+
+    def update_job(self, job_id, cache_key=None, status=None, stage=None, stage_label=None,
+                   guide_id=None, error_code=None, error_message=None, candidates=None):
+        sets, params = ['updated_at=?'], [time.time()]
+        if cache_key is not None:
+            sets.append('cache_key=?'); params.append(cache_key)
+        if status is not None:
+            sets.append('status=?'); params.append(status)
+        if stage is not None:
+            sets.append('stage=?'); params.append(stage)
+        if stage_label is not None:
+            sets.append('stage_label=?'); params.append(stage_label)
+        if guide_id is not None:
+            sets.append('guide_id=?'); params.append(guide_id)
+        if error_code is not None:
+            sets.append('error_code=?'); params.append(error_code)
+        if error_message is not None:
+            sets.append('error_message=?'); params.append(error_message)
+        if candidates is not None:
+            sets.append('candidates_json=?'); params.append(json.dumps(candidates))
+        params.append(job_id)
+        with closing(self._connect()) as conn, conn:
+            conn.execute('UPDATE guide_jobs SET ' + ', '.join(sets) + ' WHERE id=?', params)
+        return self.get_job(job_id)
+
+    def mark_job_cancelled(self, job_id):
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(
+                "UPDATE guide_jobs SET cancelled=1, status='cancelled', stage='cancelled', stage_label='Cancelled', updated_at=? "
+                "WHERE id=? AND status IN ('running', 'queued')",
+                (time.time(), job_id),
+            )
             return cur.rowcount > 0

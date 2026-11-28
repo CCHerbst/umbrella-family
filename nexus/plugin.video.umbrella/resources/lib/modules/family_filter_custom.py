@@ -15,16 +15,16 @@ from resources.lib.modules.family_filter_timing import episode_number, validate_
 
 
 def normalize_server_url(raw_url):
-    """Validate and normalize a user-configured Custom Filter Studio URL."""
+    """Validate and normalize a user-configured CleanCut Studio URL."""
     url = str(raw_url or '').strip().rstrip('/')
     if not url:
-        raise FilterError('Configure a Custom Filter Studio server URL in Family Filters settings first')
+        raise FilterError('Configure a CleanCut Studio server URL in Family Filters settings first')
     if re.search(r'[\x00-\x20\x7f\\]', url) or len(url) > 512:
-        raise FilterError('Invalid Custom Filter Studio server URL')
+        raise FilterError('Invalid CleanCut Studio server URL')
     parsed = urlsplit(url)
     if (parsed.scheme not in ('http', 'https') or not parsed.hostname or
             parsed.username or parsed.password or parsed.query or parsed.fragment):
-        raise FilterError('Use an http(s) Custom Filter Studio server URL without embedded credentials or query strings')
+        raise FilterError('Use an http(s) CleanCut Studio server URL without embedded credentials or query strings')
     return url
 
 
@@ -45,23 +45,23 @@ def _read_bounded(base_url, path, request=None, timeout=(3.5, 8.0)):
         response = request('GET', url, headers={'Accept': '*/*', 'User-Agent': 'UmbrellaFamily/1.0'},
                            timeout=timeout, stream=True, allow_redirects=False)
         if response.status_code == 404:
-            raise FilterError('Custom filter was not found on your Filter Studio server')
+            raise FilterError('CleanCut filter was not found on your CleanCut Studio server')
         if response.status_code != 200:
-            raise FilterError('Custom Filter Studio server returned HTTP %s' % response.status_code)
+            raise FilterError('CleanCut Studio server returned HTTP %s' % response.status_code)
         length = response.headers.get('Content-Length')
         if length and (not str(length).isdigit() or int(length) > MAX_BYTES):
-            raise FilterError('Custom filter response exceeds 2 MiB limit')
+            raise FilterError('CleanCut filter response exceeds 2 MiB limit')
         chunks, size, started = [], 0, time.monotonic()
         for chunk in response.iter_content(chunk_size=16384):
             size += len(chunk)
             if size > MAX_BYTES or time.monotonic() - started > 15:
-                raise FilterError('Custom filter response exceeded size or time limit')
+                raise FilterError('CleanCut filter response exceeded size or time limit')
             chunks.append(chunk)
         return b''.join(chunks)
     except FilterError:
         raise
     except Exception:
-        raise FilterError('Could not reach your Custom Filter Studio server; check the URL and network') from None
+        raise FilterError('Could not reach your CleanCut Studio server; check the URL and network') from None
     finally:
         if response is not None:
             response.close()
@@ -70,11 +70,11 @@ def _read_bounded(base_url, path, request=None, timeout=(3.5, 8.0)):
 
 
 def fetch_custom_list(base_url, media_type, imdb, season=None, episode=None, request=None):
-    """Query the user's Filter Studio server for saved filters matching this title."""
+    """Query CleanCut Studio for saved filters matching this title."""
     if not re.fullmatch(r'tt\d{7,10}', str(imdb or '')):
-        raise FilterError('Custom Filter Studio lookup requires a valid IMDb ID')
+        raise FilterError('CleanCut lookup requires a valid IMDb ID')
     if media_type not in ('movie', 'episode'):
-        raise FilterError('Custom Filter Studio supports movies and single episodes only')
+        raise FilterError('CleanCut supports movies and single episodes only')
     params = [('imdb', str(imdb)), ('type', media_type)]
     if media_type == 'episode':
         params.append(('season', str(episode_number(season))))
@@ -83,10 +83,10 @@ def fetch_custom_list(base_url, media_type, imdb, season=None, episode=None, req
     try:
         payload = json.loads(raw.decode('utf-8'))
     except (UnicodeError, ValueError):
-        raise FilterError('Custom Filter Studio server returned invalid JSON') from None
+        raise FilterError('CleanCut Studio server returned invalid JSON') from None
     items = payload.get('filters') if isinstance(payload, dict) else None
     if not isinstance(items, list):
-        raise FilterError('Custom Filter Studio server returned an invalid filter list')
+        raise FilterError('CleanCut Studio server returned an invalid filter list')
     result = []
     for row in items[:60]:
         if not isinstance(row, dict):
@@ -129,7 +129,7 @@ def fetch_custom_mcf(base_url, filter_id, media_type, imdb, season=None, episode
     except UnicodeError:
         raise FilterError('Custom filter file is not valid UTF-8 text') from None
     data = parse_mcf(text)
-    data['source'] = 'Custom Filter Studio'
+    data['source'] = 'CleanCut'
     data['metadata']['fingerprint'] = hashlib.sha256(raw).hexdigest()
     data['metadata']['filename'] = '%s.mcf' % filter_id
     validate_identity(media_type, imdb, season, episode, data['metadata'],
@@ -138,7 +138,7 @@ def fetch_custom_mcf(base_url, filter_id, media_type, imdb, season=None, episode
 
 
 def browse_custom(base_url, player, control, request=None):
-    """Kodi UI flow: fetch matching filters from the user's Filter Studio and download the chosen MCF."""
+    """Kodi UI flow: fetch matching filters from CleanCut Studio and download the chosen MCF."""
     server = normalize_server_url(base_url)
     is_episode = player.media_type == 'episode'
     season = player.season if is_episode else None
@@ -147,13 +147,13 @@ def browse_custom(base_url, player, control, request=None):
     episode_imdb = meta.get('episode_imdb', '') if isinstance(meta, dict) else ''
 
     progress = control.progressDialog
-    progress.create('Custom Filter Studio', 'Checking your Filter Studio for saved filters...')
+    progress.create('CleanCut', 'Checking CleanCut Studio for saved filters...')
     try:
         items = fetch_custom_list(server, player.media_type, player.imdb, season, episode, request=request)
     finally:
         progress.close()
     if not items:
-        raise FilterError('No saved filters found on your Filter Studio server for ' + str(player.name))
+        raise FilterError('No saved CleanCut filters found for ' + str(player.name))
 
     if len(items) == 1:
         chosen = items[0]
@@ -164,12 +164,12 @@ def browse_custom(base_url, player, control, request=None):
             ver = (item['version_label'] + ' · ') if item.get('version_label') else ''
             author = (' · ' + item['author']) if item['author'] else ''
             labels.append('%s%s (%s%s)' % (ver, item['edition'], counts, author))
-        idx = control.dialog.select('Choose a filter version from Filter Studio', labels)
+        idx = control.dialog.select('Choose a CleanCut version', labels)
         if type(idx) is not int or idx < 0 or idx >= len(items):
-            raise FilterError('Custom filter selection cancelled')
+            raise FilterError('CleanCut filter selection cancelled')
         chosen = items[idx]
 
-    progress.create('Custom Filter Studio', 'Downloading filter file...')
+    progress.create('CleanCut', 'Downloading CleanCut filter...')
     try:
         return fetch_custom_mcf(server, chosen['id'], player.media_type, player.imdb,
                                 season, episode, episode_imdb, request=request)

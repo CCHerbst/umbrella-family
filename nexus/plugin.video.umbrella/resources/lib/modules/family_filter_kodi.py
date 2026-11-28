@@ -356,7 +356,7 @@ def provider_choices(player, clean_state, video_state, audit=False):
     elif video_state != 'missing':
         choices.append(('videoskip_online', 'VideoSkip - availability unknown; search or retry'))
     if (control.setting('family.custom_server') or '').strip():
-        choices.append(('custom_server', 'Custom Filter Studio - load your saved filters'))
+        choices.append(('custom_server', 'CleanCut - load your saved filters'))
     choices.append(('auto_cc', 'Auto-CC word filter (embedded CC / hash-matched subtitles)'))
     choices.append(('edit_words', 'Edit words and phrases to silence'))
     if not audit:
@@ -664,7 +664,8 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
             summary.append('VideoSkip combines sex/nudity: the more inclusive enabled threshold is used for both.')
             summary.append('VideoSkip blur instructions are converted to full scene skips when their category is selected.')
         if metadata.get('reference'):
-            summary.append('Reference landmark: %.3fs - %s' % (metadata['reference']['time'], metadata['reference']['description']))
+            summary.append('Reference landmark: %s (%.3fs) - %s' % (
+                clock(metadata['reference']['time']), metadata['reference']['time'], metadata['reference']['description']))
         sanitized_cc = None
         cc_mode = {'1': 'hide', '2': 'mask'}.get(control.setting('family.cc_mode'))
         if cc_mode and subtitles is not None and subtitles.get('raw_text'):
@@ -706,8 +707,22 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
             summary.append('Subtitle word filtering silences whole caption intervals. Missing or mistimed captions can miss spoken words.')
         if 'unverified' in metadata:
             summary.append('Provider marks %s segments unverified.' % metadata['unverified'])
-        summary.extend('%s %.3f - %.3f seconds' % (action.upper(), start, end)
-                       for action, ranges in timeline.items() for start, end in ranges)
+        for action, ranges in timeline.items():
+            for start, end in ranges:
+                labels = []
+                for row in rows:
+                    if row.get('action') == action and row['start'] < end and row['end'] > start:
+                        lbl = str(row.get('label') or '').strip()
+                        if lbl and lbl != 'No detailed reason supplied' and lbl not in labels:
+                            labels.append(lbl)
+                detail = ''
+                if labels:
+                    shown = '; '.join(labels[:2])
+                    if len(labels) > 2:
+                        shown += ' (+%d more)' % (len(labels) - 2)
+                    detail = '  |  ' + shown[:140]
+                summary.append('%s %s - %s (%.3f - %.3f seconds)%s' % (
+                    action.upper(), clock(start), clock(end), start, end, detail))
         control.dialog.textviewer('Review family filters', '\n'.join(summary))
         decision = control.dialog.yesnocustom(HEADING,
             ('PARENT AUDIT — UNFILTERED: scenes and words WILL play, including content your settings would block. '

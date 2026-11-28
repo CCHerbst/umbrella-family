@@ -1,13 +1,23 @@
-# Umbrella Family Filter Studio
+# CleanCut Studio
 
-Web app & API for creating, pasting, saving, and managing custom skip/mute filter files in standard **MovieContentFilter 1.1.0 (`.mcf`)** format (with `.edl` and `.skp` downloads), designed to pair directly with **Umbrella Family** on Kodi.
+Web app, AI Content Guide & Language Detection engine, and standard **MovieContentFilter 1.1.0 (`.mcf`)** API for **CleanCut** inside **Umbrella Family** on Kodi.
 
 ## Features
-- **Standard `.mcf` format** (plus `.edl` and `.skp` exports): carries IMDb ID, exact TV season/episode, edition notes, categories (`nudity`, `sex`, `violence`, `language`, `drugs`, `fear`, `other`), severity (`low`, `medium`, `high`), action (`Skip` or `Mute`), and per-scene descriptions.
-- **1-Click Table Paste:** paste Markdown tables (including `00:09:45–00:11:30` and `01:24–01:29` hour:minute ranges), Google Sheets/Excel TSV, or plain lines to populate scenes automatically.
-- **IMDb Title Lookup:** search titles directly in the editor to fill in exact `tt...` IMDb IDs.
-- **Zero-dependency Python 3 + SQLite:** fast startup, small Docker image, persistent across deploys with a Railway Volume.
-- **MVP no-auth mode:** ready to deploy immediately and prove end-to-end with Kodi before adding user accounts later.
+- **AI Parental Content Guides (5-column table):** Evidence-grounded staged pipeline (`Identifying title → Gathering evidence → Analyzing scenes & language → Checking results → Ready`) with 19 closed categories (13 visual/thematic + 6 language), 4-level intensity rubric, honest timing statuses (`verified`, `approximate`, `unknown`, `conflicting`), and explicit visual + dialogue coverage notes.
+- **Hybrid Language Detection & Classification:** Deterministic configurable lexicons + contextual disambiguation (via **TypeSafe AI Jev** on OpenRouter or LLM/heuristic fallback) across `Profanity`, `Vulgar Language`, `Religious Disrespect` (separating sincere prayer/discussion from irreverent usage), `Sexual Language`, `Slurs` (never reproduced verbatim), and `Verbal Abuse`.
+- **Subtitle Dialogue Anchoring:** Auto-fetches public time-aligned SRT subtitles (or accepts uploaded verified transcripts) to anchor visual scenes, detect censored captions, and generate exact per-occurrence mute cues.
+- **Human Revisions Preserved:** Manual timestamp/classification corrections persist across AI regenerations.
+- **Age-Group Filter Publishing & Kodi Integration:** Publish canonical guides into age-group `.mcf` versions with a fail-safe timing gate (never auto-skips on `unknown` or unapproved `approximate` timings).
+- **Light / Dark / Auto Theme Selector:** Persisted in `localStorage` with high-contrast accessible badges in both themes.
+- **Zero-dependency Python 3 + SQLite:** Fast Railway deploys with persistent `/data` volume.
+
+## Environment Variables (Railway)
+- `OPENROUTER_API_KEY` — OpenRouter API key for structured scene extraction, online parental guide search, and optional **TypeSafe AI Jev** (`typesafe/jev-latest`) classification & audit.
+- `TMDB_API_KEY` *(optional, free tier)* — Authoritative movie/episode runtime, release year, and episode title resolution (falls back to IMDb autocomplete when unset).
+- `OPENROUTER_MODEL` *(optional, default `google/gemini-2.5-flash`)*
+- `OPENROUTER_SEARCH_MODEL` *(optional, default `perplexity/sonar`)*
+- `OPENROUTER_JEV_MODEL` *(optional, default `typesafe/jev-latest`)*
+- `DATA_DIR` *(default `/data`)*
 
 ## Run Locally
 ```sh
@@ -15,15 +25,12 @@ python3 filter-studio/app.py --port 8080
 # Open http://127.0.0.1:8080
 ```
 
-## Deploy to Railway
-1. Create a new Railway project → **Deploy from GitHub repo** → select `CCHerbst/umbrella-family` (branch `feature/family-filters`), and set **Root Directory** to `filter-studio` — *or* run `cd filter-studio && railway up` from the Railway CLI.
-2. In Railway **Settings → Networking**, click **Generate Domain** to get your `https://<your-app>.up.railway.app` URL.
-3. *(Recommended)* In Railway **Volumes**, mount a persistent volume at `/data` (already configured as `DATA_DIR=/data`) so saved filter sheets survive redeploys.
-4. In Kodi, open **Umbrella Family → Settings → Playback → Family Filters (beta)** and paste your Railway URL into **Custom Filter Studio server URL**.
-
-## REST API (used by Umbrella Family)
-- `GET /health` — server health and filter count
-- `GET /api/filters?imdb=tt0120338&type=movie` (or `&type=episode&season=1&episode=2`) — list matching saved filters
-- `GET /api/filters/<id>.mcf` — standard `WEBVTT MovieContentFilter 1.1.0` file (also `.edl` and `.skp`)
-- `POST /api/filters`, `PUT /api/filters/<id>`, `DELETE /api/filters/<id>` — create, edit, delete filter sheets
-- `POST /api/parse-table` — parse pasted Markdown/TSV scene tables into structured rows
+## REST API
+- `GET /health` & `GET /api/config`
+- `GET /api/resolve-title?q=Titanic&type=movie&year=1997`
+- `POST /api/guides/generate`, `GET /api/jobs/<id>`, `POST /api/jobs/<id>/cancel`
+- `GET /api/guides`, `GET /api/guides/<id>`, `DELETE /api/guides/<id>`
+- `PUT /api/guides/<id>/events/<event_id>` — persist human revisions
+- `GET /api/guides/<id>.csv` & `GET /api/guides/<id>.md`
+- `POST /api/guides/<id>/publish-filter` — create Kodi-ready `.mcf` age-group version
+- `GET /api/filters`, `POST/PUT/DELETE /api/filters/<id>`, `GET /api/filters/<id>.(mcf|edl|skp)`, `POST /api/parse-table`

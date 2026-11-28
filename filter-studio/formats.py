@@ -1,13 +1,52 @@
 """Standard filter format serializers (MCF 1.1.0, EDL, VideoSkip) and table importer.
 
-Pure Python stdlib only so the Filter Studio web app deploys cleanly to Railway
-with zero external dependencies.
+Supports both the legacy 9 Studio categories and the full 19 canonical Content Guide
+categories (13 Visual/Thematic + 6 Language), mapping cleanly to standard MCF 1.1.0.
+
+Pure Python stdlib only so Filter Studio deploys cleanly to Railway with zero external deps.
 """
 import re
 
 VALID_CATEGORIES = (
+    # Legacy / core categories (kept for full backwards compatibility)
     'nudity', 'sex', 'violence', 'abuse', 'language', 'drugs', 'fear', 'suicide', 'other',
+    # Extended 19-category Content Guide & Language Addendum vocabulary
+    'sexual_content', 'sexual_violence', 'peril', 'death', 'disturbing_imagery',
+    'self_harm', 'substance_use', 'discrimination', 'mature_themes',
+    'profanity', 'vulgar_language', 'religious_disrespect',
+    'sexual_language', 'slurs', 'verbal_abuse',
 )
+CATEGORY_DISPLAY_NAMES = {
+    'nudity': 'Nudity',
+    'sex': 'Sexual Content',
+    'sexual_content': 'Sexual Content',
+    'sexual_violence': 'Sexual Violence',
+    'violence': 'Violence',
+    'abuse': 'Abuse',
+    'peril': 'Peril',
+    'death': 'Death',
+    'disturbing_imagery': 'Disturbing Imagery',
+    'suicide': 'Suicide',
+    'self_harm': 'Self-Harm',
+    'substance_use': 'Substance Use',
+    'drugs': 'Substance Use',
+    'fear': 'Peril / Fear',
+    'discrimination': 'Discrimination',
+    'mature_themes': 'Mature Themes',
+    'other': 'Mature Themes',
+    'language': 'Profanity',
+    'profanity': 'Profanity',
+    'vulgar_language': 'Vulgar Language',
+    'religious_disrespect': 'Religious Disrespect',
+    'sexual_language': 'Sexual Language',
+    'slurs': 'Slurs',
+    'verbal_abuse': 'Verbal Abuse',
+}
+LANGUAGE_STUDIO_CATEGORIES = frozenset((
+    'language', 'profanity', 'vulgar_language', 'religious_disrespect',
+    'sexual_language', 'slurs', 'verbal_abuse',
+))
+
 VALID_INTENSITIES = ('low', 'moderate', 'high', 'very_high', 'severe')
 INTENSITY_LABELS = {
     'low': 'Low',
@@ -20,18 +59,34 @@ INTENSITY_RANK = {name: idx for idx, name in enumerate(VALID_INTENSITIES)}
 VALID_ACTIONS = ('skip', 'mute')
 MAX_SECONDS = 12 * 3600
 
-# Map Studio categories/intensities cleanly to standard MCF 1.1.0 vocabulary
-# (preserving exact Studio category + 5-level intensity inside the MCF cue comment).
+# Map Studio + 19 Content Guide categories cleanly to standard MCF 1.1.0 vocabulary
+# (preserving exact category + intensity labels inside the MCF cue comment).
 MCF_CATEGORY_MAP = {
     'nudity': 'nudity',
     'sex': 'sex',
+    'sexual_content': 'sex',
+    'sexual_violence': 'rape',            # Standard MCF 1.1.0 -> violence in Kodi
     'violence': 'violence',
-    'abuse': 'emotionalViolence',  # Standard MCF 1.1.0 subcategory -> violence in Kodi
-    'language': 'language',
-    'drugs': 'drugs',
+    'abuse': 'emotionalViolence',         # Standard MCF 1.1.0 -> violence in Kodi
+    'peril': 'fear',
     'fear': 'fear',
-    'suicide': 'death',            # Standard MCF 1.1.0 subcategory -> fear in Kodi
+    'death': 'death',                     # Standard MCF 1.1.0 -> fear in Kodi
+    'disturbing_imagery': 'fear',
+    'suicide': 'death',                   # Standard MCF 1.1.0 -> fear in Kodi
+    'self_harm': 'death',                 # Standard MCF 1.1.0 -> fear in Kodi
+    'drugs': 'drugs',
+    'substance_use': 'drugs',
+    'discrimination': 'other',
+    'mature_themes': 'other',
     'other': 'other',
+    # All 6 language addendum categories map to MCF language
+    'language': 'language',
+    'profanity': 'swearing',              # Standard MCF 1.1.0 -> language in Kodi
+    'vulgar_language': 'vulgarity',       # Standard MCF 1.1.0 -> language in Kodi
+    'religious_disrespect': 'blasphemy',  # Standard MCF 1.1.0 -> language in Kodi
+    'sexual_language': 'sexualDialogue',  # Standard MCF 1.1.0 -> language in Kodi
+    'slurs': 'nameCalling',               # Standard MCF 1.1.0 -> language in Kodi
+    'verbal_abuse': 'nameCalling',        # Standard MCF 1.1.0 -> language in Kodi
 }
 MCF_SEVERITY_MAP = {
     'low': 'low',
@@ -78,9 +133,9 @@ TITANIC_STARTER = {
     'season': None,
     'episode': None,
     'version_label': 'Kids (8+)',
-    'edition': 'Theatrical (3h 14m)',
+    'edition': 'Theatrical (3h 14m · Approximate Example)',
     'author': 'Family Starter Template',
-    'notes': 'All 13 noted scenes enabled for younger viewers. Verify timestamps against your release in Parent Audit.',
+    'notes': 'Illustrative approximate starter timings. Generate an AI Content Guide or verify timestamps in Parent Audit before relying on auto-skip.',
     'reference_time': None,
     'reference_desc': '',
     'segments': [dict(row) for row in _TITANIC_BASE_SEGMENTS],
@@ -94,9 +149,9 @@ TITANIC_TEEN_STARTER = {
     'season': None,
     'episode': None,
     'version_label': 'Teens (13+)',
-    'edition': 'Theatrical (3h 14m)',
+    'edition': 'Theatrical (3h 14m · Approximate Example)',
     'author': 'Family Starter Template',
-    'notes': 'Age-group version: only Very High & Severe scenes enabled (nudity, car scene, shootings/suicide, final sinking).',
+    'notes': 'Age-group version: only Very High & Severe scenes enabled (approximate timings — verify in Parent Audit).',
     'reference_time': None,
     'reference_desc': '',
     'segments': [
@@ -108,12 +163,18 @@ TITANIC_TEEN_STARTER = {
 
 def normalize_category(value):
     raw = str(value or '').strip().lower().replace('-', '_').replace(' ', '_')
+    raw = re.sub(r'_+', '_', raw)
+    if raw in VALID_CATEGORIES:
+        return raw
     aliases = {
         'nude': 'nudity', 'sexual': 'sex', 'sexuality': 'sex',
-        'profanity': 'language', 'swearing': 'language', 'cursing': 'language',
-        'alcohol': 'drugs', 'substance': 'drugs', 'smoking': 'drugs',
-        'scary': 'fear', 'frightening': 'fear', 'distress': 'fear', 'horror': 'fear',
-        'self_harm': 'suicide', 'domestic_abuse': 'abuse', 'physical_abuse': 'abuse',
+        'swearing': 'profanity', 'cursing': 'profanity',
+        'vulgar': 'vulgar_language', 'vulgarity': 'vulgar_language',
+        'blasphemy': 'religious_disrespect',
+        'slur': 'slurs', 'hate_speech': 'slurs',
+        'alcohol': 'drugs', 'substance': 'substance_use', 'smoking': 'drugs',
+        'scary': 'fear', 'frightening': 'fear', 'distress': 'fear', 'horror': 'disturbing_imagery',
+        'domestic_abuse': 'abuse', 'physical_abuse': 'abuse',
         'emotional_abuse': 'abuse', 'intimidation': 'abuse',
     }
     raw = aliases.get(raw, raw)
@@ -203,7 +264,7 @@ def _clean_single_line(text, limit=300):
 
 
 def guess_segment_defaults(situation, reason, is_emphasized=False):
-    """Heuristically suggest multi-categories, 5-level intensity, and action for pasted notes."""
+    """Heuristically suggest multi-categories, intensity, and action for pasted notes."""
     combined = (str(situation or '') + ' ' + str(reason or '')).lower()
     categories = []
     rules = (
@@ -233,18 +294,19 @@ def guess_segment_defaults(situation, reason, is_emphasized=False):
     else:
         intensity = 'moderate'
 
-    action = 'mute' if (categories == ['language'] and not re.search(r'\b(skip|visual|scene)\b', combined)) else 'skip'
+    action = 'mute' if (set(categories).issubset(LANGUAGE_STUDIO_CATEGORIES) and not re.search(r'\b(skip|visual|scene)\b', combined)) else 'skip'
     return categories, intensity, action
 
 
 def parse_pasted_table(text, two_part_mode='auto'):
     """Parse a Markdown table, TSV, or pipe/tab-delimited lines into segment dicts.
 
-    Supports 3-column tables (`Time frame | Situation | Reason`) AND 5-column
-    tables (`Time frame | Situation | Reason | Category | Intensity`) plus optional
-    6th `Action` column.
+    Supports both 3-column (`Time frame | Situation | Reason`) and 5-column
+    (`Time frame | Situation | Reason | Category | Intensity` OR
+     `Time frame | Situation | Category | Intensity | Reason`) tables!
     """
     raw_rows = []
+    header_order = None  # 'cat_first' if columns are Time | Situation | Category | Intensity | Reason
     for raw_line in str(text or '').splitlines():
         line = raw_line.strip()
         if not line:
@@ -264,6 +326,8 @@ def parse_pasted_table(text, two_part_mode='auto'):
             continue
         first = cells[0].strip()
         if re.search(r'(?i)\b(time|start|frame|range)\b', first) and not re.search(r'\d', first):
+            if len(cells) >= 5 and re.search(r'(?i)cat', cells[2]) and re.search(r'(?i)int', cells[3]):
+                header_order = 'cat_first'
             continue
         emphasized = first.startswith('**') or any(c.startswith('**') for c in cells)
         clean_time = first.replace('**', '').replace('__', '').strip()
@@ -279,10 +343,14 @@ def parse_pasted_table(text, two_part_mode='auto'):
             start_raw, end_raw = parts[0].strip(), parts[1].strip()
             rest = [c.replace('**', '').strip() for c in cells[1:]]
         situation = rest[0] if len(rest) > 0 else ''
-        reason = rest[1] if len(rest) > 1 else ''
-        raw_cat = rest[2] if len(rest) > 2 else ''
-        raw_int = rest[3] if len(rest) > 3 else ''
-        raw_act = rest[4] if len(rest) > 4 else ''
+        if header_order == 'cat_first' and len(rest) >= 4:
+            raw_cat, raw_int, reason = rest[1], rest[2], rest[3]
+            raw_act = rest[4] if len(rest) > 4 else ''
+        else:
+            reason = rest[1] if len(rest) > 1 else ''
+            raw_cat = rest[2] if len(rest) > 2 else ''
+            raw_int = rest[3] if len(rest) > 3 else ''
+            raw_act = rest[4] if len(rest) > 4 else ''
         raw_rows.append((start_raw, end_raw, situation, reason, raw_cat, raw_int, raw_act, emphasized))
 
     if not raw_rows:
@@ -336,6 +404,12 @@ def parse_pasted_table(text, two_part_mode='auto'):
     return {'segments': segments, 'interpreted_two_part_as_hm': use_hm}
 
 
+def _display_cat(c):
+    if c in ('abuse', 'fear', 'language', 'nudity', 'sex', 'violence', 'drugs', 'suicide', 'other'):
+        return c.capitalize()
+    return CATEGORY_DISPLAY_NAMES.get(c, c.replace('_', ' ').title())
+
+
 def export_mcf(sheet):
     """Export a filter sheet as standard WEBVTT MovieContentFilter 1.1.0 (.mcf)."""
     active = [s for s in sheet.get('segments', []) if s.get('enabled', True)]
@@ -379,12 +453,11 @@ def export_mcf(sheet):
         intensity = normalize_intensity(seg.get('intensity') or seg.get('severity') or 'moderate')
         mcf_sev = MCF_SEVERITY_MAP.get(intensity, 'medium')
         channel = 'audio' if seg.get('action') == 'mute' else 'both'
-        cat_display = ', '.join(c.capitalize() for c in cats)
+        cat_display = ', '.join(_display_cat(c) for c in cats)
         tag = '[%s / %s]' % (cat_display, INTENSITY_LABELS.get(intensity, 'Moderate'))
         desc_parts = [tag] + [p for p in (_clean_single_line(seg.get('situation', ''), 200),
                                           _clean_single_line(seg.get('reason', ''), 260)) if p]
         comment = ' # ' + ' — '.join(desc_parts)
-        # MCF 1.1.0 natively supports multiple category lines per cue!
         emitted = []
         rule_lines = []
         for cat in cats:
@@ -403,7 +476,7 @@ def export_edl(sheet):
     if not active:
         raise ValueError('At least one enabled segment is required to export EDL')
     ver = (' · ' + _clean_single_line(sheet.get('version_label', ''), 60)) if sheet.get('version_label') else ''
-    lines = ['## Umbrella Family Filter Studio EDL — %s%s (%s)' % (
+    lines = ['## CleanCut Studio EDL — %s%s (%s)' % (
         _clean_single_line(sheet.get('title', 'Untitled'), 120), ver,
         _clean_single_line(sheet.get('imdb', ''), 32))]
     for seg in sorted(active, key=lambda x: (float(x['start']), float(x['end']))):
@@ -425,8 +498,16 @@ def export_skp(sheet):
     ref_d = _clean_single_line(sheet.get('reference_desc') or sheet.get('edition') or 'Verify timing against your release', 200)
     blocks = ['%s\n%s' % (format_clock(ref_t if ref_t is not None else 0.0, decimals=0), ref_d)]
     int_grade = {'low': 1, 'moderate': 2, 'high': 3, 'very_high': 3, 'severe': 3}
-    cat_word = {'nudity': 'nudity', 'sex': 'sex', 'violence': 'violence', 'abuse': 'violence',
-                'language': 'profanity', 'drugs': 'drugs', 'fear': 'frightening', 'suicide': 'frightening', 'other': 'other'}
+    cat_word = {
+        'nudity': 'nudity', 'sex': 'sex', 'sexual_content': 'sex', 'sexual_violence': 'violence',
+        'violence': 'violence', 'abuse': 'violence',
+        'language': 'profanity', 'profanity': 'profanity', 'vulgar_language': 'profanity',
+        'religious_disrespect': 'profanity', 'sexual_language': 'profanity', 'slurs': 'profanity', 'verbal_abuse': 'profanity',
+        'drugs': 'drugs', 'substance_use': 'drugs',
+        'fear': 'frightening', 'peril': 'frightening', 'death': 'frightening',
+        'disturbing_imagery': 'frightening', 'suicide': 'frightening', 'self_harm': 'frightening',
+        'discrimination': 'other', 'mature_themes': 'other', 'other': 'other',
+    }
     for idx, seg in enumerate(sorted(active, key=lambda x: (float(x['start']), float(x['end']))), 1):
         cats_raw = normalize_categories(seg.get('categories') or seg.get('category') or 'other')
         int_raw = normalize_intensity(seg.get('intensity') or seg.get('severity'))

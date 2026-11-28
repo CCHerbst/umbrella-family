@@ -183,7 +183,7 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
 
         # Verify Kodi can fetch and identity-check the TV episode MCF directly!
         data = custom.fetch_custom_mcf(self.base, ep_id, 'episode', 'tt0386676', season=1, episode=1, request=_local_req)
-        self.assertEqual(data['source'], 'Custom Filter Studio')
+        self.assertEqual(data['source'], 'CleanCut')
         self.assertEqual(data['segments'][0]['action'], 'mute')
         self.assertEqual(data['metadata']['showimdb'], 'tt0386676')
 
@@ -225,7 +225,7 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
         self.assertTrue(any('Teens (13+)' in lbl for lbl in labels))
         self.assertGreaterEqual(len(session.timeline['skip']), 5)
         review_text = self.control.dialog.textviewer.call_args.args[1]
-        self.assertIn('Custom Filter Studio', review_text)
+        self.assertIn('CleanCut', review_text)
 
     def test_custom_server_setting_in_backup_and_url_validation(self):
         self.assertIn('family.custom_server', backup.ALLOWED_SETTINGS)

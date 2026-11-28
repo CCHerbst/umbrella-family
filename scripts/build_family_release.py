@@ -113,11 +113,13 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: promoted all Family Filters settings into a dedicated top-level Family settings category '
-        'with 5 organized sections (Family Filters, Filter Sources & Servers, Closed Captions & Word Silencing, '
-        'Timing & Alignment, Content Categories) plus a direct SETTINGS : Family shortcut at the top of Tools '
-        '(preserving all existing saved values and upstream settings shortcuts). Retains Custom Filter Studio '
-        'integration, zero-account Auto-CC, return-to-Filters-menu error handling, and Tier 1-3 alignment.' % beta)
+        'Beta %s: upgraded the pre-playback Review family filters screen to display human-readable HH:MM:SS '
+        'time ranges alongside scene descriptions (instead of raw seconds only), and branded our self-hosted '
+        'filter server as CleanCut / CleanCut Studio — now featuring AI Content Guides (OpenRouter + optional '
+        'TypeSafe AI Jev + optional free TMDB key), hybrid 6-category language detection with contextual '
+        'disambiguation, SRT dialogue anchoring, persistent human corrections, and a Light/Dark/Auto theme '
+        'selector. Retains SETTINGS : Family, zero-account Auto-CC, return-to-Filters-menu error handling, '
+        'and Tier 1-3 alignment.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

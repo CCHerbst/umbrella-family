@@ -1,0 +1,521 @@
+"""Hybrid Language Detection & Classification engine (SRT/VTT parser + configurable
+dictionary scanner + contextual disambiguation for all 6 language categories).
+
+Covers:
+  - profanity
+  - vulgar_language
+  - religious_disrespect (distinguishes irreverent use from sincere religious discussion)
+  - sexual_language
+  - slurs (never reproduced verbatim)
+  - verbal_abuse
+
+Pure Python stdlib only.
+"""
+import re
+
+from guide_schema import (
+    INTENSITY_RANK,
+    format_time_frame,
+    sanitize_clinical_text,
+)
+
+# Configurable lexicons (word-boundary regexes, grouped by subtype and baseline intensity)
+DEFAULT_LANGUAGE_LEXICON = (
+    # --- Slurs (Very High — NEVER echoed verbatim) ---
+    ('slurs', 'very_high', r'\b(nigg(?:er|a)s?|fagg?ots?|kikes?|spics?|chinks?|wetbacks?|trann(?:y|ies)|retards?|retarded)\b'),
+    # --- Profanity ---
+    ('profanity', 'high', r'\b(motherfuck(?:er|ers|ing)?|fuck(?:s|ed|er|ers|ing|in)?|cunts?|cocksuck(?:er|ers|ing)?)\b'),
+    ('profanity', 'moderate', r'\b(shits?|shitt(?:y|ing|ed)|bullshit|horseshit|dipshit|shithead\w*|apeshit|batshit|bitch(?:es|ing|ed|y)?|assholes?|bastards?|piss(?:ed|ing)?\s+off|son of a bitch)\b'),
+    ('profanity', 'low', r'\b(damn(?:ed|ing|it)?|dammit|hell|hells|hellhole|crap|crappy|arse|ass|asses|piss(?:ed|ing)?|pricks?)\b'),
+    # --- Vulgar Language ---
+    ('vulgar_language', 'high', r'\b(blowjobs?|handjobs?|jack(?:ing)?\s+off|jerk(?:ing)?\s+off|dildos?|whores?|sluts?)\b'),
+    ('vulgar_language', 'moderate', r'\b(cocks?|dicks?|tits?|titties|boobs?|pussy|scrotum|douche(?:bag)?s?|ball\s*sack|testicles?|turds?)\b'),
+    ('vulgar_language', 'low', r'\b(farts?|farted|farting|puke|puking|barf|butt(?:head|hole)?|booger|snot|pee(?:ing)?|poop(?:ing)?)\b'),
+    # --- Religious Disrespect (broad Pass-1 recall; Pass-2 context separates sincere vs irreverent!) ---
+    ('religious_disrespect', 'high', r'\b(god\s*damn(?:ed|it)?|goddammit|jesus\s+fucking\s+christ|christ\s+almighty)\b'),
+    ('religious_disrespect', 'moderate', r'\b(jesus\s+christ|oh\s+my\s+god|for\s+god(?:\'?s)?\s+sake|for\s+christ(?:\'?s)?\s+sake|by\s+god|jesus|christ|my\s+god|good\s+lord|oh\s+god|oh\s+lord|holy\s+hell|holy\s+shit|holy\s+crap)\b'),
+    ('religious_disrespect', 'low', r'\b(omg|lord\s+knows|god\s+knows|thank\s+god|for\s+heaven(?:\'?s)?\s+sake|hell\s+no|hell\s+yeah)\b'),
+    # --- Sexual Language ---
+    ('sexual_language', 'high', r'\b(have\s+sex|having\s+sex|had\s+sex|orgasm\w*|orgy|orgies|strip\s+for\s+me|get\s+laid|getting\s+laid|bang(?:ed|ing)\s+(?:her|him|them)|screw(?:ed|ing)\s+(?:her|him|them))\b'),
+    ('sexual_language', 'moderate', r'\b(horny|turned\s+on|make\s+love|making\s+love|sleep\s+with\s+(?:me|him|her|you|them)|hook(?:ed|ing)?\s+up\s+with|in\s+bed\s+with|one\s+night\s+stand|strip\s+club|prostitut\w*)\b'),
+    ('sexual_language', 'low', r'\b(make\s+out|making\s+out|sexy|seduce\w*|virgin(?:ity)?|boob\s+job|affairs?)\b'),
+    # --- Verbal Abuse ---
+    ('verbal_abuse', 'very_high', r'\b(kill\s+yourself|you\s+should\s+(?:die|be\s+dead)|i(?:\'?ll|\s+will)\s+(?:kill|murder|destroy)\s+you|you(?:\'?re|\s+are)\s+(?:nothing|worthless|garbage|trash))\b'),
+    ('verbal_abuse', 'high', r'\b(shut\s+the\s+(?:hell|fuck)\s+up|you\s+(?:pathetic|worthless|stupid|useless)\s+\w+|drop\s+dead|go\s+to\s+hell|i\s+hate\s+you)\b'),
+    ('verbal_abuse', 'moderate', r'\b(shut\s+up|you(?:\'?re|\s+are)\s+(?:an?\s+)?(?:idiot|moron|loser|freak|coward|pathetic|stupid)|stupid\s+\w+|dumbass\w*)\b'),
+)
+
+# Censored / softened caption indicators (Addendum: captions may omit or soften profanity)
+_CENSORED_CAPTION_RE = re.compile(
+    r'(\[bleep\]|\[censored\]|\[expletive\]|\[profanity\]|'
+    r'\b[a-z]\*{2,}[a-z]?\b|\b[a-z]-{2,}[a-z]?\b|\*{3,})',
+    re.IGNORECASE,
+)
+
+# --- Heuristic Contextual Disambiguation Rules (used offline / before or alongside Jev/LLM) ---
+_SINCERE_RELIGIOUS_RE = re.compile(
+    r'\b(pray(?:s|ed|ing|er|ers)?|bless(?:ed|ing|es)?|god\s+bless|lord\s+have\s+mercy|'
+    r'our\s+father|who\s+art\s+in\s+heaven|amen|church|chapel|priest|pastor|minister|rev\.|reverend|'
+    r'bible|scripture|gospel|sermon|worship|almighty\s+father|in\s+(?:god|jesus|christ)(?:\'?s)?\s+name|'
+    r'faith\s+in\s+god|son\s+of\s+god|grace\s+of\s+god|kingdom\s+of\s+heaven|thank\s+the\s+lord|'
+    r'may\s+god|god\s+be\s+with|god\s+forgive|god\s+help\s+us|lord\s+is\s+my\s+shepherd|psalm|'
+    r'christ\s+died|jesus\s+taught|jesus\s+said|born\s+in\s+bethlehem|crucifixion|resurrection)\b',
+    re.IGNORECASE,
+)
+
+_HOMONYM_BENIGN_PATTERNS = {
+    'dick': re.compile(r'\b(mr\.|mrs\.|ms\.|dr\.|officer|detective|inspector|uncle|cousin|chief|agent|captain|private)\s+dick\b|\bdick\s+[A-Z][a-z]+\b|\bmoby\s+dick\b|\bdick\s+tracy\b|\bdick\s+van\b', re.IGNORECASE),
+    'cock': re.compile(r'\bcock(?:ed|ing)?\s+(?:the\s+)?(?:gun|rifle|pistol|hammer|head|ear|eyebrow)\b|\bweather\s*cock\b|\bshuttle\s*cock\b|\bpea\s*cock\b|\bcock\s+crow\w*\b', re.IGNORECASE),
+    'ass': re.compile(r'\b(?:wild\s+|stubborn\s+|pack\s+)?ass\s+(?:and\s+(?:ox|mule|donkey)|cart|brayed)\b', re.IGNORECASE),
+    'prick': re.compile(r'\bprick(?:ed|ing)?\s+(?:my|your|his|her|their|a)\s+(?:finger|thumb|skin|needle|thorn)\b', re.IGNORECASE),
+    'hell': re.compile(r'\b(?:gates\s+of|burn\s+in|heaven\s+and|went\s+to|fire\s+and\s+brimstone\s+of)\s+hell\b', re.IGNORECASE),
+    'damn': re.compile(r'\b(?:hoover|beaver|hydroelectric|river)\s+dam\b', re.IGNORECASE),
+    'bastard': re.compile(r'\b(?:illegitimate|royal|king(?:\'?s)?)\s+bastard\b', re.IGNORECASE),
+}
+
+_NON_GRAPHIC_REASONS = {
+    ('profanity', 'low'): 'Mild expletive in dialogue.',
+    ('profanity', 'moderate'): 'Moderate profanity in dialogue.',
+    ('profanity', 'high'): 'Strong expletive in dialogue.',
+    ('profanity', 'very_high'): 'Severe explicit profanity in dialogue.',
+    ('vulgar_language', 'low'): 'Mild crude expression in dialogue.',
+    ('vulgar_language', 'moderate'): 'Crude or vulgar expression in dialogue.',
+    ('vulgar_language', 'high'): 'Obscene or graphic vulgar language.',
+    ('vulgar_language', 'very_high'): 'Extreme obscene expression.',
+    ('religious_disrespect', 'low'): 'Casual irreverent religious expression.',
+    ('religious_disrespect', 'moderate'): 'Sacred name used irreverently.',
+    ('religious_disrespect', 'high'): 'Strong profane misuse of sacred name.',
+    ('religious_disrespect', 'very_high'): 'Severe irreverent or blasphemous expression.',
+    ('sexual_language', 'low'): 'Mild suggestive comment.',
+    ('sexual_language', 'moderate'): 'Suggestive sexual dialogue.',
+    ('sexual_language', 'high'): 'Explicit sexual language.',
+    ('sexual_language', 'very_high'): 'Graphic or degrading sexual language.',
+    ('slurs', 'low'): 'Derogatory identity-based term.',
+    ('slurs', 'moderate'): 'Derogatory identity-based slur.',
+    ('slurs', 'high'): 'Hateful identity-based slur.',
+    ('slurs', 'very_high'): 'Degrading identity-based slur.',
+    ('verbal_abuse', 'low'): 'Harsh or insulting speech.',
+    ('verbal_abuse', 'moderate'): 'Degrading or hostile verbal attack.',
+    ('verbal_abuse', 'high'): 'Serious threatening or abusive speech.',
+    ('verbal_abuse', 'very_high'): 'Extreme threatening or degrading verbal abuse.',
+}
+
+_SITUATION_TEMPLATES = {
+    'profanity': 'Dialogue includes profanity',
+    'vulgar_language': 'Dialogue includes vulgar expression',
+    'religious_disrespect': 'Irreverent religious exclamation in dialogue',
+    'sexual_language': 'Sexually suggestive or explicit dialogue',
+    'slurs': 'Derogatory slur used in dialogue',
+    'verbal_abuse': 'Hostile or abusive speech directed at a character',
+}
+
+
+def _parse_srt_timestamp(raw):
+    m = re.match(r'^\s*(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})\s*$', raw or '')
+    if m:
+        h, mi, s, ms = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4).ljust(3, '0'))
+        return h * 3600.0 + mi * 60.0 + s + ms / 1000.0
+    m2 = re.match(r'^\s*(\d{1,2}):(\d{2})[.,](\d{1,3})\s*$', raw or '')
+    if m2:
+        mi, s, ms = int(m2.group(1)), int(m2.group(2)), int(m2.group(3).ljust(3, '0'))
+        return mi * 60.0 + s + ms / 1000.0
+    return None
+
+
+def parse_subtitle_cues(text):
+    """Parse SRT or WebVTT subtitles into structured cues + censored-caption metadata."""
+    raw = str(text or '').lstrip('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
+    blocks = re.split(r'\n\s*\n+', raw.strip())
+    cues = []
+    censored_count = 0
+    for block in blocks:
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        if lines[0].upper().startswith('WEBVTT') or lines[0].upper().startswith('NOTE'):
+            continue
+        ts_idx = next((i for i, ln in enumerate(lines) if '-->' in ln), None)
+        if ts_idx is None:
+            continue
+        parts = lines[ts_idx].split('-->')
+        if len(parts) != 2:
+            continue
+        start = _parse_srt_timestamp(parts[0].strip().split()[0])
+        end = _parse_srt_timestamp(parts[1].strip().split()[0])
+        if start is None or end is None or end <= start:
+            continue
+        body_lines = lines[ts_idx + 1:]
+        if not body_lines:
+            continue
+        raw_text = ' '.join(body_lines)
+        clean_text = re.sub(r'<[^>]+>', '', raw_text)
+        clean_text = re.sub(r'\{[^}]+\}', '', clean_text)
+        clean_text = re.sub(r'\s+', ' ', clean_text).strip()
+        if not clean_text:
+            continue
+        has_censored = bool(_CENSORED_CAPTION_RE.search(clean_text))
+        if has_censored:
+            censored_count += 1
+        cues.append({
+            'index': len(cues) + 1,
+            'startSeconds': round(start, 3),
+            'endSeconds': round(end, 3),
+            'text': clean_text,
+            'censoredIndicator': has_censored,
+        })
+    cues.sort(key=lambda c: (c['startSeconds'], c['endSeconds']))
+    duration = int(round(cues[-1]['endSeconds'])) if cues else 0
+    return {
+        'cues': cues,
+        'cueCount': len(cues),
+        'durationSeconds': duration,
+        'censoredCueCount': censored_count,
+    }
+
+
+def _heuristic_classify_candidate(cand):
+    """Deterministic contextual disambiguator (homonyms, names, sincere religious speech)."""
+    text = cand['cueText']
+    context = cand['contextWindow']
+    term = cand['matchedTerm'].lower().strip()
+    subtype = cand['proposedSubtype']
+    intensity = cand['proposedIntensity']
+
+    # Check censored captions explicitly
+    if cand.get('censoredCue'):
+        return {
+            'concerning': True,
+            'subtype': 'profanity',
+            'intensity': 'moderate',
+            'confidence': 'medium',
+            'method': 'dictionary+censored_caption',
+            'reason': 'Censored or softened caption marker detected; spoken audio may contain stronger profanity.',
+        }
+
+    # Check benign homonyms / proper names
+    hom_pat = _HOMONYM_BENIGN_PATTERNS.get(term)
+    if hom_pat and (hom_pat.search(text) or hom_pat.search(context)):
+        return {'concerning': False, 'subtype': None, 'intensity': None, 'confidence': 'high', 'method': 'heuristic_homonym_filter'}
+
+    # Capitalized standalone "Dick" as a proper name ("Hi Dick", "Dick, wait!", "Look at Dick")
+    if term == 'dick':
+        if re.search(r'(?:^|[.!?]\s+|,\s+|\b(?:hi|hey|hello|thanks|sorry|ask|tell|with|for|is|was|named|called)\s+)Dick\b', text):
+            return {'concerning': False, 'subtype': None, 'intensity': None, 'confidence': 'high', 'method': 'heuristic_name_filter'}
+
+    # Separate sincere religious discussion/prayer from Religious Disrespect!
+    if subtype == 'religious_disrespect':
+        explicit_irreverent = re.search(
+            r'\b(god\s*damn|goddammit|jesus\s+fucking|holy\s+shit|holy\s+hell|'
+            r'jesus\s+christ\s*[,!]|oh\s+my\s+god\s*[,!]|for\s+(?:god|christ)(?:\'?s)?\s+sake)\b',
+            text, re.IGNORECASE,
+        )
+        if not explicit_irreverent and (_SINCERE_RELIGIOUS_RE.search(text) or _SINCERE_RELIGIOUS_RE.search(context)):
+            return {'concerning': False, 'subtype': None, 'intensity': None, 'confidence': 'high', 'method': 'heuristic_sincere_religious_filter'}
+        # Bare "Jesus" or "Christ" without exclamation/profane cue in calm narrative context
+        if term in ('jesus', 'christ') and not re.search(r'[!]|^(?:jesus|christ)[,.!\s]|oh\s+(?:jesus|christ)|jesus\s+christ', text, re.IGNORECASE):
+            if re.search(r'\b(teachings?|disciples?|nazareth|cross|apostle|lord|savior|messiah|christian|sunday)\b', context, re.IGNORECASE):
+                return {'concerning': False, 'subtype': None, 'intensity': None, 'confidence': 'high', 'method': 'heuristic_sincere_religious_filter'}
+
+    reason = _NON_GRAPHIC_REASONS.get((subtype, intensity), 'Potentially inappropriate language in dialogue.')
+    return {
+        'concerning': True,
+        'subtype': subtype,
+        'intensity': intensity,
+        'confidence': 'high' if subtype in ('profanity', 'slurs') else 'medium',
+        'method': 'dictionary+heuristic_context',
+        'reason': reason,
+    }
+
+
+def scan_cues_for_language(cues, custom_lexicon=None):
+    """Pass 1: Deterministic dictionary & pattern scan across time-aligned cues with ±2 cue context."""
+    lexicon = custom_lexicon if custom_lexicon is not None else DEFAULT_LANGUAGE_LEXICON
+    compiled = [(sub, lvl, re.compile(pat, re.IGNORECASE)) for sub, lvl, pat in lexicon]
+    candidates = []
+
+    for idx, cue in enumerate(cues or []):
+        text = cue['text']
+        ctx_start = max(0, idx - 2)
+        ctx_end = min(len(cues), idx + 3)
+        # Only pull nearby dialogue cues within ±15s so an unrelated scene doesn't bleed context
+        nearby = [
+            cues[i]['text'] for i in range(ctx_start, ctx_end)
+            if abs(cues[i]['startSeconds'] - cue['startSeconds']) <= 15.0
+        ]
+        ctx_window = ' | '.join(nearby or [text])
+
+        matches_for_cue = []
+        for subtype, lvl, pat in compiled:
+            m = pat.search(text)
+            if m:
+                matches_for_cue.append((subtype, lvl, m.group(0)))
+
+        if not matches_for_cue and cue.get('censoredIndicator'):
+            candidates.append({
+                'cueIndex': cue['index'],
+                'startSeconds': int(cue['startSeconds']),
+                'endSeconds': max(int(cue['startSeconds']) + 1, int(round(cue['endSeconds']))),
+                'cueText': text,
+                'contextWindow': ctx_window,
+                'matchedTerm': '[censored]',
+                'proposedSubtype': 'profanity',
+                'proposedIntensity': 'moderate',
+                'censoredCue': True,
+            })
+            continue
+
+        # Deduplicate per subtype on the same cue, keeping highest intensity
+        best_by_sub = {}
+        for subtype, lvl, term in matches_for_cue:
+            prev = best_by_sub.get(subtype)
+            if prev is None or INTENSITY_RANK[lvl] > INTENSITY_RANK[prev[0]]:
+                best_by_sub[subtype] = (lvl, term)
+
+        for subtype, (lvl, term) in best_by_sub.items():
+            candidates.append({
+                'cueIndex': cue['index'],
+                'startSeconds': int(cue['startSeconds']),
+                'endSeconds': max(int(cue['startSeconds']) + 1, int(round(cue['endSeconds']))),
+                'cueText': text,
+                'contextWindow': ctx_window,
+                'matchedTerm': term,
+                'proposedSubtype': subtype,
+                'proposedIntensity': lvl,
+                'censoredCue': False,
+            })
+
+    return candidates
+
+
+def detect_language_events(
+    subtitle_text,
+    evidence_id,
+    edition_match='probable',
+    audio_language='en',
+    classifier=None,
+    group_gap_seconds=12,
+    custom_lexicon=None,
+):
+    """Run the full hybrid language pipeline on time-aligned subtitle/transcript text.
+
+    Args:
+        subtitle_text: SRT or WebVTT transcript text.
+        evidence_id: EvidenceSource ID backing these detections.
+        edition_match: 'exact' (verified transcript) or 'probable' (public subtitle).
+        audio_language: ISO language code (e.g. 'en', 'es').
+        classifier: Optional callable(candidates) -> list of verdict dicts (e.g., Jev or OpenRouter LLM).
+                    Falls back to deterministic heuristic contextual classifier if None or on failure.
+        group_gap_seconds: Merge closely spaced occurrences within this gap into one display row
+                           while retaining individual occurrences internally.
+    Returns:
+        dict with 'events', 'cueCount', 'durationSeconds', 'censoredCueCount', 'limitations', 'stats'.
+    """
+    parsed = parse_subtitle_cues(subtitle_text)
+    cues = parsed['cues']
+    if not cues:
+        return {
+            'events': [],
+            'cueCount': 0,
+            'durationSeconds': 0,
+            'censoredCueCount': 0,
+            'limitations': ['Supplied subtitle/transcript contained no parseable timed cues.'],
+            'stats': {'candidates': 0, 'kept': 0, 'filteredBenign': 0},
+        }
+
+    candidates = scan_cues_for_language(cues, custom_lexicon=custom_lexicon)
+    limitations = []
+    if parsed['censoredCueCount'] > 0:
+        limitations.append(
+            'Detected %d censored/softened caption cue(s); spoken audio may contain stronger profanity than captions show.'
+            % parsed['censoredCueCount']
+        )
+
+    verdicts = None
+    if classifier is not None and candidates:
+        try:
+            verdicts = classifier(candidates)
+        except Exception:
+            verdicts = None
+
+    occurrences = []
+    filtered_benign = 0
+    for idx, cand in enumerate(candidates):
+        verdict = None
+        if verdicts and idx < len(verdicts) and isinstance(verdicts[idx], dict):
+            verdict = verdicts[idx]
+        if verdict is None:
+            verdict = _heuristic_classify_candidate(cand)
+
+        if not verdict.get('concerning'):
+            filtered_benign += 1
+            continue
+
+        subtype = verdict.get('subtype') or cand['proposedSubtype']
+        intensity = verdict.get('intensity') or cand['proposedIntensity']
+        method = verdict.get('method') or 'dictionary+context'
+        reason = sanitize_clinical_text(
+            verdict.get('reason') or _NON_GRAPHIC_REASONS.get((subtype, intensity), 'Inappropriate language in dialogue.'),
+            240,
+        )
+        occurrences.append({
+            'startSeconds': cand['startSeconds'],
+            'endSeconds': cand['endSeconds'],
+            'subtype': subtype,
+            'intensity': intensity,
+            'confidence': verdict.get('confidence') or 'medium',
+            'detectionMethod': method,
+            'reason': reason,
+            'cueIndex': cand['cueIndex'],
+        })
+
+    # Sort chronologically and group closely spaced occurrences (while preserving individual occurrences!)
+    occurrences.sort(key=lambda o: (o['startSeconds'], o['endSeconds'], o['cueIndex']))
+    timing_status = 'verified' if edition_match == 'exact' else 'approximate'
+    uncertainty = 0 if timing_status == 'verified' else 5
+
+    grouped_events = []
+    groups = []
+    for occ in occurrences:
+        if groups:
+            prev = groups[-1]
+            same_window = (occ['startSeconds'] - prev['endSeconds']) <= group_gap_seconds
+            # Keep distinct severity/slurs/religious_disrespect separate if gap > 4s, or group closely spaced dialogue bursts
+            compatible = same_window and (
+                occ['subtype'] == prev['primarySubtype']
+                or (occ['startSeconds'] - prev['endSeconds']) <= 5
+            )
+            if compatible:
+                prev['endSeconds'] = max(prev['endSeconds'], occ['endSeconds'])
+                prev['items'].append(occ)
+                continue
+        groups.append({
+            'startSeconds': occ['startSeconds'],
+            'endSeconds': occ['endSeconds'],
+            'primarySubtype': occ['subtype'],
+            'items': [occ],
+        })
+
+    for g_idx, grp in enumerate(groups, 1):
+        items = grp['items']
+        # Aggregate per-category highest intensities
+        cat_best = {}
+        for it in items:
+            sub = it['subtype']
+            lvl = it['intensity']
+            if sub not in cat_best or INTENSITY_RANK[lvl] > INTENSITY_RANK[cat_best[sub]]:
+                cat_best[sub] = lvl
+        categories = [{'category': k, 'intensity': v} for k, v in cat_best.items()]
+        primary = max(categories, key=lambda c: INTENSITY_RANK[c['intensity']])['category']
+        top_int = cat_best[primary]
+        count = len(items)
+
+        # Repeated mild language -> elevate contextual note (and moderate if >=3 mild in one burst)
+        if count >= 3 and top_int == 'low' and primary == 'profanity':
+            top_int = 'moderate'
+            for c in categories:
+                if c['category'] == 'profanity':
+                    c['intensity'] = 'moderate'
+
+        if count == 1:
+            situation = _SITUATION_TEMPLATES.get(primary, 'Inappropriate language in dialogue')
+            reason = items[0]['reason']
+        else:
+            situation = '%s (%d occurrences)' % (
+                _SITUATION_TEMPLATES.get(primary, 'Inappropriate language in dialogue'),
+                count,
+            )
+            reason = 'Repeated concerning dialogue (%d instances); %s' % (
+                count, items[0]['reason'][0].lower() + items[0]['reason'][1:] if items[0]['reason'] else 'see occurrences.',
+            )
+
+        confs = {it['confidence'] for it in items}
+        confidence = 'high' if confs == {'high'} else ('low' if 'low' in confs else 'medium')
+        methods = sorted({it['detectionMethod'] for it in items})
+
+        grouped_events.append({
+            'id': 'lang_%04d' % g_idx,
+            'startSeconds': grp['startSeconds'],
+            'endSeconds': max(grp['startSeconds'] + 1, grp['endSeconds']),
+            'timeFrame': format_time_frame(grp['startSeconds'], max(grp['startSeconds'] + 1, grp['endSeconds']), timing_status),
+            'timingStatus': timing_status,
+            'timingUncertaintySeconds': uncertainty,
+            'situation': sanitize_clinical_text(situation, 120),
+            'categories': categories,
+            'primaryCategory': primary,
+            'intensity': top_int,
+            'reason': sanitize_clinical_text(reason, 240),
+            'evidenceIds': [evidence_id],
+            'contentConfidence': confidence,
+            'editionMatch': edition_match,
+            'reviewStatus': 'unreviewed',
+            'occurrenceCount': count,
+            'languageSubtype': primary,
+            'audioLanguage': audio_language,
+            'detectionMethod': '+'.join(methods)[:60],
+            'occurrences': [
+                {
+                    'startSeconds': it['startSeconds'],
+                    'endSeconds': it['endSeconds'],
+                    'subtype': it['subtype'],
+                    'intensity': it['intensity'],
+                    'detectionMethod': it['detectionMethod'],
+                }
+                for it in items
+            ],
+        })
+
+    return {
+        'events': grouped_events,
+        'cueCount': parsed['cueCount'],
+        'durationSeconds': parsed['durationSeconds'],
+        'censoredCueCount': parsed['censoredCueCount'],
+        'limitations': limitations,
+        'stats': {
+            'candidates': len(candidates),
+            'kept': len(occurrences),
+            'filteredBenign': filtered_benign,
+            'groupedRows': len(grouped_events),
+        },
+    }
+
+
+def build_dialogue_scene_map(cues, max_samples=65):
+    """Build a compact, time-coded dialogue outline from SRT cues so the LLM can
+    anchor visual/thematic scenes to the real clock without exceeding context budgets.
+    """
+    if not cues:
+        return ''
+    total = len(cues)
+    step = max(1, total // max_samples)
+    lines = []
+    for idx in range(0, total, step):
+        c = cues[idx]
+        s = int(c['startSeconds'])
+        h, rem = divmod(s, 3600)
+        m, sec = divmod(rem, 60)
+        snippet = sanitize_clinical_text(c['text'], 90)
+        lines.append('[%02d:%02d:%02d] %s' % (h, m, sec, snippet))
+        if len(lines) >= max_samples:
+            break
+    # Always include the last cue so total timeline clock is visible
+    last = cues[-1]
+    ls = int(last['startSeconds'])
+    h, rem = divmod(ls, 3600)
+    m, sec = divmod(rem, 60)
+    tail = '[%02d:%02d:%02d] %s' % (h, m, sec, sanitize_clinical_text(last['text'], 90))
+    if not lines or lines[-1] != tail:
+        lines.append(tail)
+    return '\n'.join(lines)
+
+
+def pick_dialogue_reference_anchor(cues):
+    """Pick an early, distinctive dialogue line (between 60s and 600s) as a Kodi calibration landmark."""
+    for c in cues or []:
+        if 60 <= c['startSeconds'] <= 600 and 18 <= len(c['text']) <= 95:
+            if not re.search(r'^\s*[\[(♪]', c['text']):
+                quote = sanitize_clinical_text(c['text'], 110)
+                return {
+                    'seconds': int(c['startSeconds']),
+                    'description': 'Dialogue landmark: "%s"' % quote,
+                }
+    return None
