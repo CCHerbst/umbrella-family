@@ -1052,12 +1052,14 @@ class KodiIntegration(unittest.TestCase):
         self.player.media_type = 'episode'
         self.player.name = 'Show S02E03'
         self.player.season, self.player.episode = '2', '3'
-        self.control.dialog.select.return_value = 0
+        self.control.dialog.select.side_effect = [0, -1]
         self.import_file('Show.S02E03.edl', '10 15 0')
         self.control.dialog.yesno.return_value = False
-        with self.assertRaisesRegex(f.FilterError, 'identity was not confirmed'):
+        with self.assertRaisesRegex(f.FilterError, 'cancelled'):
             self.kodi.prepare(self.player, 'https://example.com/Show.S02E03.mkv')
         self.control.dialog.yesnocustom.assert_not_called()
+        self.control.dialog.select.side_effect = None
+        self.control.dialog.select.return_value = 0
         self.control.dialog.yesno.return_value = True
         with patch.object(provider, 'fetch_cleanstream') as fetch:
             session = self.kodi.prepare(self.player, 'https://example.com/Show.S02E03.mkv')
@@ -1077,14 +1079,15 @@ class KodiIntegration(unittest.TestCase):
     def test_additional_episode_subtitle_mismatch_is_rejected(self):
         self.player.media_type = 'episode'
         self.player.season, self.player.episode = '2', '3'
-        self.control.dialog.select.return_value = 0
+        self.control.dialog.select.side_effect = [0, -1]
         self.control.dialog.yesno.return_value = True
         self.values['family.subtitles'] = 'true'
         self.import_file('Show.S02E03.edl', '10 15 0')
         wrong = f.subtitle_mutes('20 --> 22\ndamn', 'damn')
         wrong['metadata']['filename'] = 'Show.S02E04.srt'
-        with patch.object(self.kodi, 'load_subtitles', return_value=wrong), self.assertRaisesRegex(f.FilterError, 'different episode'):
+        with patch.object(self.kodi, 'load_subtitles', return_value=wrong), self.assertRaisesRegex(f.FilterError, 'cancelled'):
             self.kodi.prepare(self.player, 'https://example.com/Show.S02E03.mkv')
+        self.assertIn('different episode', self.control.dialog.ok.call_args.args[1])
 
     def test_webvtt_subtitle_only_playback(self):
         self.values['family.preferred'] = '4'
@@ -1121,7 +1124,7 @@ class KodiIntegration(unittest.TestCase):
 
     def test_cancelled_review_never_saves_timing(self):
         self.values['family.remember_timing'] = 'true'
-        self.control.dialog.select.return_value = 0
+        self.control.dialog.select.side_effect = [0, -1]
         self.control.dialog.yesnocustom.return_value = 0
         self.import_file('movie.edl', '10 15 0')
         with patch.object(self.kodi, 'save_timing') as save, self.assertRaises(f.FilterError):
@@ -1153,11 +1156,23 @@ class KodiIntegration(unittest.TestCase):
         self.control.dialog.select.return_value = -1
         with self.assertRaises(f.FilterError):
             self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
-        self.control.dialog.select.return_value = 0
+        self.control.dialog.select.side_effect = [0, -1]
         self.import_file('movie.edl', '10 15 0')
         self.control.dialog.yesnocustom.return_value = 0
         with self.assertRaises(f.FilterError):
             self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(self.control.dialog.select.call_count, 3)
+
+    def test_failed_provider_returns_to_chooser_to_pick_another(self):
+        # CleanStream (index 2) fails -> user sees message, returns to Filters chooser, picks Import (index 0) and succeeds.
+        self.control.dialog.select.side_effect = [2, 0]
+        self.import_file('movie.edl', '10 15 0')
+        with patch('resources.lib.modules.family_filter_provider.fetch_cleanstream',
+                   side_effect=f.FilterError('No CleanStream filters found')):
+            session = self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+        self.assertEqual(session.timeline['skip'], [(10, 15)])
+        self.assertEqual(self.control.dialog.select.call_count, 2)
+        self.assertIn('Returning to Family Filters options', self.control.dialog.ok.call_args.args[1])
 
     def test_subtitle_only_always_silences_and_closes_file(self):
         self.values['family.mute'] = 'false'
@@ -1182,12 +1197,13 @@ class KodiIntegration(unittest.TestCase):
         self.control.dialog.input.assert_not_called()
 
     def test_imported_imdb_mismatch_is_blocked(self):
-        self.control.dialog.select.return_value = 0
+        self.control.dialog.select.side_effect = [0, -1]
         self.import_file('movie.mcf', 'WEBVTT MovieContentFilter 1.1.0\n\nNOTE\nIMDB tt9999999\n\n'
                                     '00:00:01 --> 00:00:02\nlanguage=high=audio')
         with self.assertRaises(f.FilterError):
             self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
         self.control.dialog.yesnocustom.assert_not_called()
+        self.control.dialog.ok.assert_called_once()
 
     def test_existing_install_defaults_to_zero_without_offset_prompt(self):
         self.properties['umbrella.window_keep_alive'] = 'true'
@@ -1277,30 +1293,33 @@ class KodiIntegration(unittest.TestCase):
         self.assertEqual(self.control.dialog.input.call_args[1]['defaultt'], '1.5')
 
     def test_invalid_saved_offset_cancels_before_confirmation(self):
-        self.control.dialog.select.return_value = 0
         self.import_file('movie.edl', '10 15 0')
         for value in ('nan', 'inf', 'wrong', '3600.1', '-3600.1'):
+            self.control.dialog.select.side_effect = [0, -1]
+            self.control.dialog.ok.reset_mock()
             self.values['family.scene_offset'] = value
-            with self.subTest(value=value), self.assertRaisesRegex(f.FilterError, 'Scene offset must be'):
+            with self.subTest(value=value), self.assertRaisesRegex(f.FilterError, 'cancelled'):
                 self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
+            self.assertIn('Scene offset must be', self.control.dialog.ok.call_args.args[1])
         self.control.dialog.yesnocustom.assert_not_called()
 
     def test_cancelled_or_invalid_override_does_not_start_playback(self):
-        self.control.dialog.select.return_value = 0
-        self.control.dialog.yesnocustom.return_value = 2
         self.import_file('movie.edl', '10 15 0')
         for value in ('', 'nan', '3601', '-3601'):
+            # Select Import (0), Adjust timing (2) -> manual (0) -> invalid/cancel input returns to Review -> Cancel (0) -> Cancel menu (-1)
+            self.control.dialog.select.side_effect = [0, 0, -1]
+            self.control.dialog.yesnocustom.side_effect = [2, 0]
             self.control.dialog.input.return_value = value
             with self.subTest(value=value), self.assertRaises(f.FilterError):
                 self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
         self.control.setSetting.assert_not_called()
 
     def test_cancel_after_adjustment_still_blocks_playback(self):
-        self.control.dialog.select.return_value = 0
+        self.control.dialog.select.side_effect = [0, 0, -1]
         self.control.dialog.yesnocustom.side_effect = [2, -1]
         self.control.dialog.input.return_value = '1'
         self.import_file('movie.edl', '10 15 0')
-        with self.assertRaisesRegex(f.FilterError, 'review cancelled'):
+        with self.assertRaisesRegex(f.FilterError, 'cancelled'):
             self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
         self.assertEqual(self.control.dialog.textviewer.call_count, 2)
 

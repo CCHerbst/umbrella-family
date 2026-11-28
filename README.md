@@ -169,6 +169,10 @@ Validation uses synthetic provider responses and mocked Kodi UI. A real account/
 key integration test, provider quota/error behavior, and FireStick remote/device
 validation are still required before publishing this feature. Beta 10 stays unchanged.
 
+### Return to Filters menu on provider errors & cancellations (beta 21)
+
+When **Preferred filter source** is set to **Ask** (the default), if a chosen option fails (missing provider coverage, unavailable CC, parse/identity mismatch) or you back out of a file chooser, browser, or filter review, Umbrella Family displays any error message and returns directly to the **Umbrella Family - Filters (beta)** chooser so you can try another option without being sent back to the movie/source list. Cancelling or mistyping inside **Adjust timing** returns cleanly to the Review screen. Pressing Back/Cancel on the main Filters chooser itself still cancels playback fail-closed without starting unfiltered playback.
+
 ### Auto-CC word filter & sanitized closed-caption tracks (beta 20)
 
 Filter configured profanity on **any movie or TV episode**—even when CleanStream and VideoSkip have zero entries—using look-ahead closed captions before playback begins:

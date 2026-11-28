@@ -480,11 +480,36 @@ class AutoCCKodiIntegrationTests(unittest.TestCase):
         self.assertIn('Safe.', session.sanitized_cc['srt'])
         self.assertNotIn('Darn', session.sanitized_cc['srt'])
 
-        # 2. Without embedded CC or OpenSubtitles credentials, declining local file fails closed.
+        # 2. Without embedded CC or OpenSubtitles credentials, declining local file fails closed when preferred.
         self.values.pop('family.subtitle_api_key')
         self.control.dialog.yesno.return_value = False
         with self.assertRaisesRegex(f.FilterError, 'No closed captions available'):
             self.kodi.prepare(self.player, 'https://cdn.example/movie.mkv')
+
+    def test_auto_cc_back_to_options_in_ask_mode_returns_to_chooser(self):
+        self.values.update({
+            'family.enabled': 'true',
+            'family.preferred': '0',  # Ask mode
+            'family.words': 'damn',
+            'family.padding': '0',
+        })
+        choices = self.kodi.provider_choices(self.player, 'unknown', 'unknown')
+        auto_cc_idx = [k for k, _ in choices].index('auto_cc')
+        # First select Auto-CC (no embedded CC / creds -> clicks 'Back to options'), then select Import (0) -> succeeds.
+        self.control.dialog.select.side_effect = [auto_cc_idx, 0]
+        self.control.dialog.yesno.return_value = False  # Click 'Back to options' on Auto-CC fallback dialog
+        self.control.dialog.yesnocustom.return_value = 1
+        self.control.dialog.browseSingle.return_value = 'movie.edl'
+        handle = Mock()
+        handle.size.return_value = 7
+        handle.read.return_value = '10 15 0'
+        orig_file = self.vfs.File
+        self.vfs.File = Mock(side_effect=lambda p, mode='r': handle if mode == 'r' else orig_file(p, mode))
+        session = self.kodi.prepare(self.player, 'https://cdn.example/movie.mkv')
+        self.assertIsNotNone(session)
+        self.assertEqual(session.timeline['skip'], [(10, 15)])
+        self.assertEqual(self.control.dialog.select.call_count, 2)
+        self.control.dialog.ok.assert_not_called()
 
     def test_switchable_session_reattaches_sanitized_cc_on_resume_filters(self):
         self.player.getPlayingFile.return_value = 'https://cdn.example/movie.mp4'

@@ -1467,7 +1467,7 @@
 				<setting id="family.folder" type="path" label="40906" help="">
 					<level>0</level>
 					<default></default>
-					<constraints><writable>false</writable></constraints>
+					<constraints><allowempty>true</allowempty><writable>false</writable></constraints>
 					<control type="button" format="path"><heading>40906</heading></control>
 				</setting>
 				<setting id="family.scene_offset" type="string" label="40915" help="40917">
