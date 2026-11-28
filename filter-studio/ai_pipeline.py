@@ -53,7 +53,7 @@ DEFAULT_SEARCH_MODEL = os.environ.get('OPENROUTER_SEARCH_MODEL', 'perplexity/son
 DEFAULT_REVIEW_MODEL = os.environ.get('OPENROUTER_REVIEW_MODEL', DEFAULT_OPENROUTER_MODEL)
 DEFAULT_JEV_MODEL = os.environ.get('OPENROUTER_JEV_MODEL', 'typesafe/jev-latest')
 MAX_GUIDE_BUDGET_USD = float(os.environ.get('MAX_GUIDE_COST_USD', '0.35'))
-MAX_GUIDE_SECONDS = float(os.environ.get('MAX_GUIDE_SECONDS', '90'))
+MAX_GUIDE_SECONDS = float(os.environ.get('MAX_GUIDE_SECONDS', '140'))
 
 STAGE_LABELS = {
     'queued': 'Queued',
@@ -152,7 +152,7 @@ class OpenRouterProvider:
     """OpenRouter Chat Completions + Web Search + Telemetry adapter."""
 
     def __init__(self, api_key=None, model=None, search_model=None, review_model=None,
-                 base_url='https://openrouter.ai/api/v1', timeout=35.0):
+                 base_url='https://openrouter.ai/api/v1', timeout=55.0):
         self.api_key = (api_key or os.environ.get('OPENROUTER_API_KEY') or '').strip()
         self.model = (model or DEFAULT_OPENROUTER_MODEL).strip()
         self.search_model = (search_model or DEFAULT_SEARCH_MODEL).strip()
@@ -930,7 +930,7 @@ def generate_content_guide(
                     'editionMatch': s['editionMatch'],
                     'supports': s['supports'],
                     'timecodesPresent': s['timecodesPresent'],
-                    'excerpt': evidence_texts.get(s['id'], s['summary'])[:8000],
+                    'excerpt': evidence_texts.get(s['id'], s['summary'])[:4500],
                 })
 
         user_payload = {
