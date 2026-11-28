@@ -810,6 +810,8 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertIn('<th style="width:98px;">Type</th>', html)
         self.assertIn('kind-pill kind-${kindCls}', html)
         self.assertIn('isLanguageGuideRow', html)
+        self.assertIn('Reason for Concern', html)
+        self.assertIn('sceneReasonHtml', html)
         self.assertIn('depicted nudity shown on screen', guide_schema.EXTRACTION_SYSTEM_PROMPT.lower())
         self.assertIn('drawings, sketches', guide_schema.EXTRACTION_SYSTEM_PROMPT.lower())
         self.assertIn('unbroken startseconds-to-endseconds', guide_schema.EXTRACTION_SYSTEM_PROMPT.lower())

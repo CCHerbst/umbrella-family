@@ -2303,6 +2303,24 @@
         `<span class="inten-pill inten-${esc(c.intensity)}" style="margin:2px 4px 2px 0;">${esc(CAT_LABELS[c.category] || c.category)}: ${esc(INT_LABELS[c.intensity] || c.intensity)}</span>`
       ).join('');
 
+      const isLangRow = isLanguageGuideRow(row);
+      const actNow = effectiveRowAction(row);
+      let sceneReasonHtml = '';
+      if (!isLangRow && (row.reason || row.situation)) {
+        sceneReasonHtml = `
+          <div class="excerpt-box">
+            <div class="excerpt-head">
+              <strong style="font-size:13px;">Reason for Concern</strong>
+              <span style="display:inline-flex;align-items:center;gap:6px;">
+                <span class="kind-pill kind-scene">Scene</span>
+                <span class="badge ${actNow === 'mute' ? 'badge-amber' : 'badge-rose'}">${actNow === 'mute' ? 'Mute' : 'Skip'}</span>
+              </span>
+            </div>
+            ${row.situation ? `<div style="font-size:13px;font-weight:700;color:var(--text);margin-top:4px;">${esc(row.situation)}</div>` : ''}
+            ${row.reason ? `<div style="font-size:12.5px;color:var(--muted);line-height:1.5;margin-top:4px;">${esc(row.reason)}</div>` : ''}
+          </div>`;
+      }
+
       let excerptHtml = '';
       if (row.excerptLines && row.excerptLines.length) {
         const hasRevealable = row.excerptLines.some(l => l.textRevealed && l.textRevealed !== l.textMasked);
@@ -2352,6 +2370,7 @@
       const methodFriendly = row.detectionMethod ? String(row.detectionMethod).replace(/\+/g, ' + ').replace(/_/g, ' ') : '';
       $('dr-provenance').innerHTML = `
         <div><strong>Category &amp; Intensity</strong><div style="margin-top:6px;">${catBreakdown}</div></div>
+        ${sceneReasonHtml}
         ${excerptHtml}
         ${row.reviewNote ? `<div class="alert alert-amber" style="margin:10px 0 0;"><strong>Audit Note:</strong> ${esc(row.reviewNote)}</div>` : ''}
         ${methodFriendly ? `<div style="font-size:12px;color:var(--muted);margin-top:10px;">How detected: <strong>${esc(methodFriendly)}</strong>${row.audioLanguage ? ` · Language: <strong>${esc(row.audioLanguage.toUpperCase())}</strong>` : ''}</div>` : ''}
