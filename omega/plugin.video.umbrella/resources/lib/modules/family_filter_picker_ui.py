@@ -250,31 +250,31 @@ def choose_cleancut_version(title, items, control):
             import xbmcgui
 
             class CleanCutPickerDialog(xbmcgui.WindowXMLDialog):
-                def onInit(self):
-                    self.setProperty('family.picker.heading', 'CleanCut  ·  ' + str(title))
-                    self.setProperty('family.picker.subtitle',
-                                     '%d versions saved  ·  Up/Down to inspect  ·  OK to select' % len(self.items))
-                    list_ctrl = self.getControl(200)
-                    list_ctrl.reset()
-                    for entry in self.items:
-                        data = build_picker_item_data(entry)
-                        li = xbmcgui.ListItem(label=data['title'], label2=data['line2'])
-                        for key in ('card_sub', 'meta', 'skips_num', 'skips_sub', 'mutes_num', 'mutes_sub',
-                                    'range_num', 'range_sub', 'timing_num', 'timing_sub', 'timing_ok', 'details'):
-                            li.setProperty('cleancut.' + key, data[key])
-                        list_ctrl.addItem(li)
-                    self.setFocusId(200)
+                def _apply_preview(self, index):
+                    if not self._item_data:
+                        return
+                    idx = index if (isinstance(index, int) and 0 <= index < len(self._item_data)) else 0
+                    if idx == self._preview_index:
+                        return
+                    self._preview_index = idx
+                    data = self._item_data[idx]
+                    for key in ('title', 'meta', 'skips_num', 'skips_sub', 'mutes_num', 'mutes_sub',
+                                'range_num', 'range_sub', 'timing_num', 'timing_sub', 'timing_ok', 'details'):
+                        self.setProperty('family.picker.sel_' + key, data[key])
 
                 def _selected_index(self):
                     try:
                         pos = self.getControl(200).getSelectedPosition()
                     except Exception:
-                        pos = 0
+                        pos = self._preview_index if self._preview_index >= 0 else 0
                     return pos if isinstance(pos, int) and 0 <= pos < len(self.items) else 0
 
-                def onClick(self, control_id):
+                def _activate(self, control_id):
+                    if self._closed:
+                        return
                     if control_id in (200, 100):
                         self.chosen_index = self._selected_index()
+                        self._closed = True
                         self.close()
                     elif control_id == 101:
                         self.control.dialog.textviewer(
@@ -282,12 +282,53 @@ def choose_cleancut_version(title, items, control):
                             format_comparison_text(self.title, self.items))
                     elif control_id == 102:
                         self.chosen_index = -1
+                        self._closed = True
                         self.close()
 
+                def onInit(self):
+                    self._closed = False
+                    self._preview_index = -1
+                    self._item_data = [build_picker_item_data(entry) for entry in self.items]
+                    self.setProperty('family.picker.heading', 'CleanCut  ·  ' + str(self.title))
+                    self.setProperty('family.picker.subtitle',
+                                     '%d versions saved  ·  Up/Down to inspect  ·  OK to select' % len(self.items))
+                    list_ctrl = self.getControl(200)
+                    list_ctrl.reset()
+                    list_items = []
+                    for data in self._item_data:
+                        li = xbmcgui.ListItem(label=data['title'], label2=data['line2'])
+                        li.setProperty('cleancut.card_sub', data['card_sub'])
+                        list_items.append(li)
+                    if hasattr(list_ctrl, 'addItems'):
+                        list_ctrl.addItems(list_items)
+                    else:
+                        for li in list_items:
+                            list_ctrl.addItem(li)
+                    self._apply_preview(0)
+                    self.setFocusId(200)
+
+                def onFocus(self, control_id):
+                    self._apply_preview(self._selected_index())
+
+                def onClick(self, control_id):
+                    self._activate(control_id)
+
                 def onAction(self, action):
-                    if action.getId() in (9, 10, 92, 216):
+                    action_id = action.getId()
+                    if action_id in (9, 10, 92, 216):
                         self.chosen_index = -1
+                        self._closed = True
                         self.close()
+                        return
+                    if action_id in (7, 100):
+                        try:
+                            fid = self.getFocusId()
+                        except Exception:
+                            fid = 200
+                        if fid in (200, 100, 101, 102):
+                            self._activate(fid)
+                            return
+                    self._apply_preview(self._selected_index())
 
             window = CleanCutPickerDialog(
                 'family_cleancut_picker.xml', control.addonPath(control.addonId()), 'Default', '1080i')
@@ -295,6 +336,9 @@ def choose_cleancut_version(title, items, control):
             window.title = title
             window.control = control
             window.chosen_index = -1
+            window._closed = False
+            window._preview_index = -1
+            window._item_data = []
             window.doModal()
             idx = window.chosen_index
             del window

@@ -520,8 +520,14 @@ def prepare(player, url):
     stream_info = None
     stream_probed = False
 
-    def get_stream_info():
+    def get_stream_info(provider_key=None):
         nonlocal stream_info, stream_probed
+        # Only probe the video CDN URL before playback when subtitles/Auto-CC or
+        # remembered-timing fingerprinting actually need it (prevents unnecessary
+        # Range requests against rate-limited/single-use Debrid CDN links).
+        if provider_key is not None and provider_key not in ('auto_cc', 'subtitles'):
+            if control.setting('family.subtitles') != 'true' and control.setting('family.remember_timing') != 'true':
+                return None
         if not stream_probed:
             stream_probed = True
             if control.setting('family.stream_probe') == 'true':
@@ -531,7 +537,8 @@ def prepare(player, url):
 
     if preferred:
         return _prepare_provider(player, url, path, release, is_episode, season, episode,
-                                 episode_imdb, audit, preferred, get_stream_info())
+                                 episode_imdb, audit, preferred, get_stream_info(preferred),
+                                 stream_info_getter=lambda: get_stream_info(None))
 
     while True:
         selected = control.dialog.select(HEADING, [label for _, label in choices])
@@ -561,8 +568,9 @@ def prepare(player, url):
         try:
             prefetched = custom_items if (provider == 'custom_server' and custom_state == 'available' and custom_items) else None
             return _prepare_provider(player, url, path, release, is_episode, season, episode,
-                                     episode_imdb, audit, provider, get_stream_info(),
-                                     prefetched_custom=prefetched)
+                                     episode_imdb, audit, provider, get_stream_info(provider),
+                                     prefetched_custom=prefetched,
+                                     stream_info_getter=lambda: get_stream_info(None))
         except FilterError as exc:
             if control.monitor.abortRequested():
                 raise
@@ -576,7 +584,7 @@ def prepare(player, url):
 
 
 def _prepare_provider(player, url, path, release, is_episode, season, episode, episode_imdb, audit, provider, stream_info,
-                      prefetched_custom=None):
+                      prefetched_custom=None, stream_info_getter=None):
     choice = 1 if provider in ('subtitles', 'auto_cc') else 0
     if provider in ('import', 'videoskip'):
         filename = control.dialog.browseSingle(1, 'Choose a filter for ' + player.name, 'files',
@@ -827,6 +835,8 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
             show_tools = bool(metadata.get('reference') or saved or scene_time_map or subtitle_time_map or choice != 1 or
                               (has_sub_text and _audio_sync_configured()))
             if show_tools:
+                if stream_info is None and callable(stream_info_getter):
+                    stream_info = stream_info_getter()
                 tool_actions = [('manual', 'Enter offsets manually')]
                 if metadata.get('reference'):
                     tool_actions.append(('reference', 'View reference and calculate offset / FPS from measured landmark(s)'))

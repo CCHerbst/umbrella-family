@@ -332,11 +332,11 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
         class FakeListControl:
             def __init__(self):
                 self.items = []
-                self.selected = 1
+                self.selected = 0
             def reset(self):
                 self.items.clear()
-            def addItem(self, item):
-                self.items.append(item)
+            def addItems(self, items):
+                self.items.extend(items)
             def getSelectedPosition(self):
                 return self.selected
 
@@ -356,12 +356,18 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
                 return self.list_ctrl
             def setFocusId(self, cid):
                 self.focused = cid
+            def getFocusId(self):
+                return self.focused
             def close(self):
                 self.closed = True
             def doModal(self):
                 self.onInit()
+                # Move down to item 1 -> updates live preview properties on the window!
+                self.list_ctrl.selected = 1
+                self.onAction(Mock(getId=Mock(return_value=4)))
                 self.onClick(101)  # Compare all versions
-                self.onClick(200)  # Select highlighted item (index 1)
+                # Press OK / Enter (action 7) while focused on list 200 -> selects item 1!
+                self.onAction(Mock(getId=Mock(return_value=7)))
 
         fake_xbmcgui = type('FakeXbmcGui', (), {'WindowXMLDialog': FakeWindowXMLDialog, 'ListItem': FakeListItem})
         self.control.addonId.return_value = 'plugin.video.umbrella'
@@ -374,8 +380,9 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
         self.assertEqual(win.xml, 'family_cleancut_picker.xml')
         self.assertEqual(win.focused, 200)
         self.assertEqual(len(win.list_ctrl.items), 2)
-        self.assertIn('Categories Covered:', win.list_ctrl.items[0].props['cleancut.details'])
-        self.assertIn('removed', win.list_ctrl.items[0].props['cleancut.skips_sub'])
+        self.assertEqual(win.props['family.picker.sel_title'], items[1]['version_label'])
+        self.assertIn('Categories Covered:', win.props['family.picker.sel_details'])
+        self.assertIn('removed', win.props['family.picker.sel_skips_sub'])
         self.control.dialog.textviewer.assert_called_once()
 
 

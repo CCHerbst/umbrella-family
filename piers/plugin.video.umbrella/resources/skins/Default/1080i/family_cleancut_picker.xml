@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <window type="dialog">
-    <defaultcontrol always="true">200</defaultcontrol>
     <controls>
         <!-- Dimmed modal backdrop -->
         <control type="image">
@@ -56,6 +55,7 @@
                 <label>[B]SAVED VERSIONS[/B]</label>
             </control>
             <control type="list" id="200">
+                <viewtype>list</viewtype>
                 <left>132</left><top>204</top><width>540</width><height>638</height>
                 <onleft>102</onleft><onright>100</onright><onup>200</onup><ondown>200</ondown>
                 <orientation>vertical</orientation>
@@ -125,7 +125,7 @@
             <control type="label">
                 <left>724</left><top>218</top><width>1036</width><height>36</height>
                 <font>font13</font><textcolor>FFFFFFFF</textcolor><aligny>center</aligny><scroll>true</scroll>
-                <label>[B]$INFO[Container(200).ListItem.Label][/B]   [COLOR FF94A3B8]$INFO[Container(200).ListItem.Property(cleancut.meta)][/COLOR]</label>
+                <label>[B]$INFO[Window().Property(family.picker.sel_title)][/B]   [COLOR FF94A3B8]$INFO[Window().Property(family.picker.sel_meta)][/COLOR]</label>
             </control>
             <!-- 4 live summary stat pills -->
             <control type="image">
@@ -135,12 +135,12 @@
             <control type="label">
                 <left>738</left><top>274</top><width>219</width><height>30</height>
                 <font>font13</font><textcolor>FF93C5FD</textcolor><aligny>center</aligny>
-                <label>[B]$INFO[Container(200).ListItem.Property(cleancut.skips_num)][/B]</label>
+                <label>[B]$INFO[Window().Property(family.picker.sel_skips_num)][/B]</label>
             </control>
             <control type="label">
                 <left>738</left><top>304</top><width>219</width><height>26</height>
                 <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny>
-                <label>$INFO[Container(200).ListItem.Property(cleancut.skips_sub)]</label>
+                <label>$INFO[Window().Property(family.picker.sel_skips_sub)]</label>
             </control>
             <control type="image">
                 <left>987</left><top>266</top><width>247</width><height>74</height>
@@ -149,12 +149,12 @@
             <control type="label">
                 <left>1001</left><top>274</top><width>219</width><height>30</height>
                 <font>font13</font><textcolor>FFBFDBFE</textcolor><aligny>center</aligny>
-                <label>[B]$INFO[Container(200).ListItem.Property(cleancut.mutes_num)][/B]</label>
+                <label>[B]$INFO[Window().Property(family.picker.sel_mutes_num)][/B]</label>
             </control>
             <control type="label">
                 <left>1001</left><top>304</top><width>219</width><height>26</height>
                 <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny>
-                <label>$INFO[Container(200).ListItem.Property(cleancut.mutes_sub)]</label>
+                <label>$INFO[Window().Property(family.picker.sel_mutes_sub)]</label>
             </control>
             <control type="image">
                 <left>1250</left><top>266</top><width>247</width><height>74</height>
@@ -163,32 +163,32 @@
             <control type="label">
                 <left>1264</left><top>274</top><width>219</width><height>30</height>
                 <font>font13</font><textcolor>FFC7D2FE</textcolor><aligny>center</aligny><scroll>true</scroll>
-                <label>[B]$INFO[Container(200).ListItem.Property(cleancut.range_num)][/B]</label>
+                <label>[B]$INFO[Window().Property(family.picker.sel_range_num)][/B]</label>
             </control>
             <control type="label">
                 <left>1264</left><top>304</top><width>219</width><height>26</height>
                 <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny><scroll>true</scroll>
-                <label>$INFO[Container(200).ListItem.Property(cleancut.range_sub)]</label>
+                <label>$INFO[Window().Property(family.picker.sel_range_sub)]</label>
             </control>
             <control type="image">
-                <visible>String.IsEqual(Container(200).ListItem.Property(cleancut.timing_ok),true)</visible>
+                <visible>String.IsEqual(Window().Property(family.picker.sel_timing_ok),true)</visible>
                 <left>1513</left><top>266</top><width>247</width><height>74</height>
                 <texture border="16" colordiffuse="282563EB">common/umbdialog.png</texture>
             </control>
             <control type="image">
-                <visible>!String.IsEqual(Container(200).ListItem.Property(cleancut.timing_ok),true)</visible>
+                <visible>!String.IsEqual(Window().Property(family.picker.sel_timing_ok),true)</visible>
                 <left>1513</left><top>266</top><width>247</width><height>74</height>
                 <texture border="16" colordiffuse="24F59E0B">common/umbdialog.png</texture>
             </control>
             <control type="label">
                 <left>1527</left><top>274</top><width>219</width><height>30</height>
                 <font>font13</font><textcolor>FFF8FAFC</textcolor><aligny>center</aligny>
-                <label>[B]$INFO[Container(200).ListItem.Property(cleancut.timing_num)][/B]</label>
+                <label>[B]$INFO[Window().Property(family.picker.sel_timing_num)][/B]</label>
             </control>
             <control type="label">
                 <left>1527</left><top>304</top><width>219</width><height>26</height>
                 <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny><scroll>true</scroll>
-                <label>$INFO[Container(200).ListItem.Property(cleancut.timing_sub)]</label>
+                <label>$INFO[Window().Property(family.picker.sel_timing_sub)]</label>
             </control>
             <!-- Divider and scrollable detailed breakdown -->
             <control type="image">
@@ -199,7 +199,7 @@
                 <left>724</left><top>370</top><width>1036</width><height>452</height>
                 <font>font12</font><textcolor>FFE2E8F0</textcolor>
                 <autoscroll delay="5000" time="1800" repeat="10000">true</autoscroll>
-                <label>$INFO[Container(200).ListItem.Property(cleancut.details)]</label>
+                <label>$INFO[Window().Property(family.picker.sel_details)]</label>
             </control>
             <!-- Footer divider and action buttons -->
             <control type="image">

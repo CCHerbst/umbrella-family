@@ -113,12 +113,10 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: added a split-pane CleanCut version picker in Kodi with live category/intensity/scene previews '
-        'and side-by-side comparison, prioritized CleanCut first in the Kodi provider chooser when saved filters '
-        'exist (and listed it clearly as not enabled when none are available), fixed the opaque white progress-bar '
-        'overlay artifact in Kodi playback controls, and shifted Kodi Family overlays to CleanCut deep blue. '
-        'Pairs with CleanCut Studio multi-configuration profiles (e.g. Kids 8+ and Teens 13+ on one guide), '
-        '3-tier edition-aware subtitles, and Light/Dark dual-theme branding.' % beta)
+        'Beta %s: fixed focus and OK/Enter/click selection on the split-pane CleanCut version picker in Kodi, '
+        'switched the live version preview pane to Window properties for immediate first-frame updates, and '
+        'deferred video CDN range probing until needed so CleanCut never interferes with rate-limited streams. '
+        'Retains CleanCut-first provider ordering, fixed deep-blue Kodi overlays, and CleanCut Studio SRT scene timing.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'
