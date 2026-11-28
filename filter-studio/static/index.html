@@ -177,7 +177,7 @@
       padding: 0; border-right: 0; opacity: 0; pointer-events: none;
     }
     .sidebar-org-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .sidebar-org-row .select { padding: 5px 8px; font-size: 12px; }
+    .sidebar-org-row .select { padding: 5px 26px 5px 8px; font-size: 12px; background-position: right 8px center; }
     .sidebar-group-hdr {
       font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
       color: var(--dim); padding: 8px 4px 3px; display: flex; align-items: center; justify-content: space-between;
@@ -212,6 +212,17 @@
     .input, .select, .textarea {
       width: 100%; background: var(--input-bg); border: 1px solid var(--border-strong);
       border-radius: var(--radius-sm); padding: 8px 11px; color: var(--ink); font-size: 13.5px; outline: none;
+    }
+    .select {
+      appearance: none; -webkit-appearance: none; -moz-appearance: none;
+      padding-right: 32px; cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.25L6 7.75L9.5 4.25' stroke='%2364748b' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 11px center;
+      background-size: 12px 12px;
+    }
+    [data-theme="dark"] .select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.25L6 7.75L9.5 4.25' stroke='%2394a3b8' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     }
     .input:focus, .select:focus, .textarea:focus { border-color: var(--accent); }
     .textarea { resize: vertical; min-height: 76px; }
@@ -689,7 +700,7 @@
             <input class="input hidden" id="g-edition-custom" style="margin-top:6px;" placeholder="Enter custom cut (e.g. Disney+ IMAX)">
           </div>
           <div>
-            <label class="field-label" for="g-runtime">Runtime (min, opt.)</label>
+            <label class="field-label" for="g-runtime">Runtime (min) <span id="g-runtime-hint" style="font-weight:500;text-transform:none;letter-spacing:0;color:var(--accent);"></span></label>
             <input class="input" id="g-runtime" type="number" min="1" max="720" placeholder="Auto from TMDB/SRT">
           </div>
           <div>
@@ -826,20 +837,20 @@
               <button type="button" class="nav-tab" data-gscope="visual" style="padding:4px 10px;font-size:12px;">Visual &amp; Thematic</button>
               <button type="button" class="nav-tab" data-gscope="language" style="padding:4px 10px;font-size:12px;">Language Only</button>
             </div>
-            <select class="select" id="gd-cat-filter" style="width:auto;padding:5px 10px;font-size:12.5px;">
+            <select class="select" id="gd-cat-filter" style="width:auto;padding:5px 28px 5px 10px;font-size:12.5px;">
               <option value="all">All categories</option>
             </select>
-            <select class="select" id="gd-int-filter" style="width:auto;padding:5px 10px;font-size:12.5px;">
+            <select class="select" id="gd-int-filter" style="width:auto;padding:5px 28px 5px 10px;font-size:12.5px;">
               <option value="low">All intensities</option>
               <option value="moderate">Moderate+</option>
               <option value="high">High+</option>
               <option value="very_high">Very High only</option>
             </select>
-            <select class="select" id="gd-sort" style="width:auto;padding:5px 10px;font-size:12.5px;">
+            <select class="select" id="gd-sort" style="width:auto;padding:5px 28px 5px 10px;font-size:12.5px;">
               <option value="time">Sort: Chronological</option>
               <option value="intensity">Sort: Highest Intensity</option>
             </select>
-            <select class="select" id="gd-enabled-filter" style="width:auto;padding:5px 10px;font-size:12.5px;">
+            <select class="select" id="gd-enabled-filter" style="width:auto;padding:5px 28px 5px 10px;font-size:12.5px;">
               <option value="all">All rows</option>
               <option value="enabled">Enabled only</option>
               <option value="disabled">Disabled only</option>
@@ -1415,12 +1426,10 @@
     LANG_CATS.forEach(([id, lbl]) => { const o = document.createElement('option'); o.value = id; o.textContent = lbl; lg.appendChild(o); });
     catFilterEl.appendChild(vg); catFilterEl.appendChild(lg);
 
-    const STANDARD_MOVIE_EDITIONS = [
-      'Theatrical', 'Extended', "Director's Cut", 'Final Cut', 'Unrated',
-      'Special Edition', 'IMAX', 'Remastered / 4K', 'Streaming', 'Broadcast / TV',
-    ];
-    const STANDARD_EPISODE_EDITIONS = ['Streaming', 'Broadcast / TV', 'Blu-ray / 4K UHD', 'Extended'];
+    const STARTER_MOVIE_EDITIONS = ['Theatrical', 'Extended', "Director's Cut", 'Streaming'];
+    const STARTER_EPISODE_EDITIONS = ['Streaming', 'Broadcast / TV'];
     let editionUserCustomized = false;
+    let currentDetectedEditions = [];
 
     function getSelectedEdition() {
       const sel = $('g-edition-select');
@@ -1429,37 +1438,57 @@
       return sel.value || null;
     }
 
+    function updateRuntimeHintDisplay(approx = false) {
+      const hintEl = $('g-runtime-hint');
+      if (!hintEl) return;
+      const mins = Number($('g-runtime')?.value || 0);
+      if (!(mins > 0)) { hintEl.textContent = ''; return; }
+      const h = Math.floor(mins / 60), m = mins % 60;
+      const hm = h > 0 ? `${h}h ${m}m` : `${m}m`;
+      hintEl.textContent = approx ? `· ~${hm} est.` : `· ${hm}`;
+    }
+
+    function applySelectedEditionRuntime() {
+      const val = $('g-edition-select')?.value;
+      if (!val || val === '__custom' || !currentDetectedEditions.length) {
+        updateRuntimeHintDisplay(false);
+        return;
+      }
+      const hit = currentDetectedEditions.find(d => d.label === val);
+      if (hit && hit.runtimeMinutes) {
+        $('g-runtime').value = hit.runtimeMinutes;
+        updateRuntimeHintDisplay(Boolean(hit.runtimeApproximate));
+      } else {
+        updateRuntimeHintDisplay(false);
+      }
+    }
+
     function populateEditionDropdown(detectedEditions = [], mediaType = null, preserveSelection = false) {
       const sel = $('g-edition-select');
       if (!sel) return;
       const mtype = mediaType || $('g-type').value || 'movie';
       const defaultEd = mtype === 'episode' ? 'Streaming' : 'Theatrical';
       const prevVal = preserveSelection ? sel.value : defaultEd;
-      const stdList = mtype === 'episode' ? STANDARD_EPISODE_EDITIONS : STANDARD_MOVIE_EDITIONS;
+      currentDetectedEditions = Array.isArray(detectedEditions) ? detectedEditions.filter(d => d && d.label) : [];
 
-      const detectedMap = new Map();
-      (detectedEditions || []).forEach(d => {
-        if (d && d.label && d.detected) detectedMap.set(d.label, d.hint || '');
-      });
-
-      const parts = [];
-      if (detectedMap.size) {
-        const detOpts = [];
-        detectedMap.forEach((hint, lbl) => {
-          const suffix = hint ? ` (${hint})` : '';
-          detOpts.push(`<option value="${esc(lbl)}">${esc(lbl)}${esc(suffix)}</option>`);
+      if (currentDetectedEditions.length) {
+        // Show ONLY available editions detected for this resolved title (+ Custom…)
+        const opts = currentDetectedEditions.map(d => {
+          const suffix = d.hint ? ` · ${d.hint}` : '';
+          return `<option value="${esc(d.label)}">${esc(d.label)}${esc(suffix)}</option>`;
         });
-        parts.push(`<optgroup label="Detected for this title">${detOpts.join('')}</optgroup>`);
+        opts.push('<option value="__custom">Custom…</option>');
+        sel.innerHTML = opts.join('');
+      } else {
+        // Unresolved starter state before Resolve Title is clicked
+        const stdList = mtype === 'episode' ? STARTER_EPISODE_EDITIONS : STARTER_MOVIE_EDITIONS;
+        const opts = stdList.map(lbl => {
+          const suffix = lbl === defaultEd ? ' (default)' : '';
+          return `<option value="${esc(lbl)}">${esc(lbl)}${suffix}</option>`;
+        });
+        opts.push('<option value="__custom">Custom…</option>');
+        sel.innerHTML = opts.join('');
       }
-      const remaining = stdList.filter(lbl => !detectedMap.has(lbl));
-      const stdOpts = remaining.map(lbl => {
-        const suffix = (lbl === defaultEd && !detectedMap.size) ? ' (default)' : '';
-        return `<option value="${esc(lbl)}">${esc(lbl)}${suffix}</option>`;
-      });
-      stdOpts.push('<option value="">Unspecified</option>');
-      stdOpts.push('<option value="__custom">Custom…</option>');
-      parts.push(`<optgroup label="${detectedMap.size ? 'Other cuts' : 'Standard cuts'}">${stdOpts.join('')}</optgroup>`);
-      sel.innerHTML = parts.join('');
 
       if ([...sel.options].some(o => o.value === prevVal)) {
         sel.value = prevVal;
@@ -1467,6 +1496,7 @@
         sel.value = defaultEd;
       }
       $('g-edition-custom')?.classList.toggle('hidden', sel.value !== '__custom');
+      applySelectedEditionRuntime();
     }
 
     async function loadConfig() {
@@ -1494,7 +1524,9 @@
       editionUserCustomized = true;
       $('g-edition-custom')?.classList.toggle('hidden', $('g-edition-select').value !== '__custom');
       if ($('g-edition-select').value === '__custom') $('g-edition-custom')?.focus();
+      applySelectedEditionRuntime();
     });
+    $('g-runtime')?.addEventListener('input', () => updateRuntimeHintDisplay(false));
     $('g-type').addEventListener('change', () => {
       const mtype = $('g-type').value;
       $('g-ep-fields').classList.toggle('hidden', mtype !== 'episode');
@@ -2115,6 +2147,8 @@
             if (b.dataset.year) $('g-year').value = b.dataset.year;
             if (b.dataset.imdb) $('g-imdb').value = b.dataset.imdb;
             dd.classList.remove('open');
+            editionUserCustomized = false;
+            resolveGuideTitle();
           }));
         } else if (res.status === 'resolved' && res.media) {
           const m = res.media;
@@ -2122,13 +2156,17 @@
           if (m.releaseYear) $('g-year').value = m.releaseYear;
           if (m.imdb) $('g-imdb').value = m.imdb;
           if (m.episodeTitle) $('g-eptitle').value = m.episodeTitle;
-          if (m.runtimeSeconds) $('g-runtime').value = Math.round(m.runtimeSeconds / 60);
+          if (m.runtimeSeconds) {
+            $('g-runtime').value = Math.round(m.runtimeSeconds / 60);
+            updateRuntimeHintDisplay(false);
+          }
+          editionUserCustomized = false;
           if (Array.isArray(res.detectedEditions) && res.detectedEditions.length) {
-            populateEditionDropdown(res.detectedEditions, m.type || $('g-type').value, editionUserCustomized);
+            populateEditionDropdown(res.detectedEditions, m.type || $('g-type').value, false);
           }
           dd.classList.remove('open');
           const cutsFound = (res.detectedEditions || []).filter(d => d.detected && d.label !== 'Theatrical').map(d => d.label);
-          const cutNote = cutsFound.length ? ` · Cuts detected: ${cutsFound.slice(0, 3).join(', ')}` : '';
+          const cutNote = cutsFound.length ? ` · Available cuts: ${cutsFound.slice(0, 3).join(', ')}` : '';
           toast(`Resolved: ${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${m.runtimeSeconds ? ' · ' + Math.round(m.runtimeSeconds / 60) + ' min' : ''}${cutNote}`);
         } else {
           dd.classList.remove('open');

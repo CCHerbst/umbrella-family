@@ -215,6 +215,7 @@ def make_handler(
                                 m.get('imdb'),
                                 media_type=m.get('type') or 'movie',
                                 tmdb_notes=res.get('releaseNotes') or [],
+                                runtime_seconds=m.get('runtimeSeconds'),
                                 subdl_api_key=self._effective_subdl_key(),
                                 opensubtitles_api_key=self._effective_opensubtitles_key(),
                             )

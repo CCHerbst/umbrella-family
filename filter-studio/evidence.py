@@ -55,6 +55,7 @@ EDITION_PATTERNS = (
 NON_THEATRICAL_CUTS = frozenset((
     'Extended', "Director's Cut", 'Final Cut', 'Unrated', 'Special Edition', 'Ultimate Edition',
 ))
+_SPLIT_DISC_RE = re.compile(r'\b(cd\s*0?[123]|disc\s*0?[123]|dvd\s*0?[123]|part\s*0?[123]|vcd\s*0?[123])\b|[_.-]cd0?[12]\b', re.I)
 
 
 def _is_allowed_sub_host(hostname, allowed_hosts=ALLOWED_SUB_HOSTS):
@@ -534,40 +535,67 @@ def _edition_match_score(release_name, requested_edition):
     return 1
 
 
-def discover_editions(imdb_id, media_type='movie', tmdb_notes=None,
+def discover_editions(imdb_id, media_type='movie', tmdb_notes=None, runtime_seconds=None,
                       subdl_api_key=None, opensubtitles_api_key=None):
-    """Discover likely Editions/Cuts for a movie from TMDB release notes & subtitle release tags.
+    """Discover available Editions/Cuts and estimated runtimes for a film/episode from
+    TMDB release notes & subtitle release tags/timestamps.
 
-    Returns ordered list of dicts: [{"label": "Theatrical", "detected": True, "hint": "~02:50", "source": "..."}]
+    Returns ordered list of dicts:
+        [{"label": "Theatrical", "detected": True, "runtimeMinutes": 194,
+          "runtimeApproximate": False, "hint": "194 min", "source": "tmdb"}]
     """
+    rt_min_tmdb = int(round(runtime_seconds / 60.0)) if runtime_seconds else None
     if media_type == 'episode':
         return [
-            {'label': 'Streaming', 'detected': True, 'hint': 'default for episodes', 'source': 'default'},
-            {'label': 'Broadcast / TV', 'detected': False, 'hint': '', 'source': 'preset'},
-            {'label': 'Blu-ray / 4K UHD', 'detected': False, 'hint': '', 'source': 'preset'},
+            {
+                'label': 'Streaming', 'detected': True,
+                'runtimeMinutes': rt_min_tmdb, 'runtimeApproximate': False,
+                'hint': ('%d min' % rt_min_tmdb) if rt_min_tmdb else 'default',
+                'source': 'default',
+            },
+            {
+                'label': 'Broadcast / TV', 'detected': True,
+                'runtimeMinutes': rt_min_tmdb, 'runtimeApproximate': bool(rt_min_tmdb),
+                'hint': '', 'source': 'preset',
+            },
         ]
 
     discovered = {}
 
-    def _record(label, dl_score=0, hint='', source='subtitles'):
+    def _record(label, dl_score=0, last_ts_sec=None, fps_ok=False, source='subtitles'):
         prev = discovered.get(label)
-        if prev is None or dl_score > prev['score'] or (hint and not prev['hint']):
+        if prev is None:
             discovered[label] = {
                 'label': label,
                 'detected': True,
-                'hint': hint or (prev['hint'] if prev else ''),
-                'score': max(dl_score, prev['score'] if prev else 0),
+                'score': dl_score,
+                'lastTsSeconds': last_ts_sec,
+                'fpsOk': fps_ok,
                 'source': source,
             }
+            return
+        # Prefer standard 23.976/24fps full-length track with higher downloads for timing estimation
+        better_ts = (
+            last_ts_sec is not None and (
+                prev['lastTsSeconds'] is None
+                or (fps_ok and not prev['fpsOk'])
+                or (fps_ok == prev['fpsOk'] and dl_score > prev['score'])
+            )
+        )
+        if better_ts:
+            prev['lastTsSeconds'] = last_ts_sec
+            prev['fpsOk'] = fps_ok
+        if dl_score > prev['score']:
+            prev['score'] = dl_score
 
     # 1. Inspect TMDB release notes (free, already fetched!)
     for note in (tmdb_notes or []):
         for tag in _detect_edition_tags(note):
             if tag in ('Theatrical', 'Extended', "Director's Cut", 'Final Cut', 'Unrated',
                        'Special Edition', 'Ultimate Edition', 'IMAX', 'Remastered / 4K'):
-                _record(tag, dl_score=5000, hint='TMDB', source='tmdb')
+                _record(tag, dl_score=5000, source='tmdb')
 
-    # 2. Inspect public OpenSubtitles release tags & last-timestamp hints
+    # 2. Inspect public OpenSubtitles release tags & single-disc full-length timestamps
     if imdb_id and re.fullmatch(r'tt\d{7,10}', str(imdb_id).lower()):
         imdb_digits = str(imdb_id).lower()[2:]
         try:
@@ -579,28 +607,74 @@ def discover_editions(imdb_id, media_type='movie', tmdb_notes=None,
                         continue
                     if str(it.get('SubFormat') or '').lower() != 'srt' or str(it.get('SubActualCD') or '1') != '1':
                         continue
-                    name = '%s %s' % (it.get('SubFileName') or '', it.get('MovieReleaseName') or '')
+                    fname = str(it.get('SubFileName') or '')
+                    rname = str(it.get('MovieReleaseName') or '')
+                    combined = '%s %s' % (fname, rname)
+                    if _SPLIT_DISC_RE.search(fname):
+                        continue
+                    last_ts = _parse_hms_approx(it.get('SubLastTS'))
+                    # Skip clearly truncated/half-disc tracks (<55% of known theatrical runtime)
+                    if runtime_seconds and last_ts and last_ts < int(runtime_seconds * 0.55):
+                        continue
                     dl = int(it.get('SubDownloadsCnt') or 0) if str(it.get('SubDownloadsCnt') or '').isdigit() else 0
-                    ts_raw = str(it.get('SubLastTS') or '').strip()
-                    hint = ('~' + ts_raw[:5]) if re.match(r'^\d{2}:\d{2}:\d{2}', ts_raw) else ''
-                    tags = [t for t in _detect_edition_tags(name) if t not in ('Streaming', 'Broadcast / TV')]
+                    fps = str(it.get('MovieFPS') or '')
+                    fps_ok = ('23.976' in fps or '23.98' in fps or fps.startswith('24'))
+                    tags = [t for t in _detect_edition_tags(combined) if t not in ('Streaming', 'Broadcast / TV')]
                     if tags:
                         for t in tags:
-                            _record(t, dl_score=dl, hint=hint, source='opensubtitles')
+                            _record(t, dl_score=dl, last_ts_sec=last_ts, fps_ok=fps_ok, source='opensubtitles')
                     else:
-                        _record('Theatrical', dl_score=dl, hint=hint, source='opensubtitles')
+                        _record('Theatrical', dl_score=dl, last_ts_sec=last_ts, fps_ok=fps_ok, source='opensubtitles')
         except Exception:
             pass
 
-    # Always ensure Theatrical is present first as default for movies
     if 'Theatrical' not in discovered:
-        _record('Theatrical', dl_score=1, hint='default', source='default')
+        _record('Theatrical', dl_score=1, source='default')
+
+    # Estimate per-edition runtimes cleanly relative to TMDB Theatrical runtime + end-credits buffer
+    th_ts = discovered['Theatrical'].get('lastTsSeconds')
+    if runtime_seconds and th_ts and runtime_seconds > th_ts:
+        credits_buf = max(300, min(1200, int(runtime_seconds - th_ts)))
+    else:
+        credits_buf = 480  # ~8 min typical credits headroom
 
     ordered = sorted(
         discovered.values(),
         key=lambda d: (0 if d['label'] == 'Theatrical' else 1, -d['score'], d['label']),
     )
-    return [{'label': d['label'], 'detected': d['detected'], 'hint': d['hint'], 'source': d['source']} for d in ordered[:8]]
+    out = []
+    for d in ordered[:8]:
+        lbl = d['label']
+        ed_ts = d.get('lastTsSeconds')
+        est_min = None
+        approx = False
+        if lbl == 'Theatrical':
+            if rt_min_tmdb:
+                est_min = rt_min_tmdb
+                approx = False
+            elif ed_ts:
+                est_min = int(round((ed_ts + credits_buf) / 60.0))
+                approx = True
+        else:
+            if ed_ts and th_ts and abs(ed_ts - th_ts) <= 180 and rt_min_tmdb:
+                est_min = rt_min_tmdb
+                approx = False
+            elif ed_ts:
+                est_min = int(round((ed_ts + credits_buf) / 60.0))
+                approx = True
+            elif rt_min_tmdb and lbl in ('Remastered / 4K', 'IMAX'):
+                est_min = rt_min_tmdb
+                approx = False
+        hint = (('%s%d min' % ('~' if approx else '', est_min)) if est_min else (d['source'].upper() if d['source'] == 'tmdb' else ''))
+        out.append({
+            'label': lbl,
+            'detected': True,
+            'runtimeMinutes': est_min,
+            'runtimeApproximate': approx,
+            'hint': hint,
+            'source': d['source'],
+        })
+    return out
 
 
 def _fetch_subdl_api(imdb_clean, media_type='movie', season=None, episode=None,
@@ -775,6 +849,8 @@ def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episo
         if str(it.get('SubFormat') or '').lower() != 'srt':
             continue
         if str(it.get('SubActualCD') or '1') != '1':
+            continue
+        if _SPLIT_DISC_RE.search(str(it.get('SubFileName') or '')):
             continue
         dl = str(it.get('SubDownloadLink') or '').strip()
         if not dl.startswith('https://'):

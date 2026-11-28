@@ -806,6 +806,8 @@ class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
         )
         self.assertEqual(evidence._edition_match_score('LOTR.2001.EXTENDED.1080p.BluRay.srt', 'Extended'), 0)
         self.assertEqual(evidence._edition_match_score('Blade.Runner.Final.Cut.1982.BluRay.srt', 'Final Cut'), 0)
+        self.assertTrue(evidence._SPLIT_DISC_RE.search('Titanic cd1.srt'))
+        self.assertFalse(evidence._SPLIT_DISC_RE.search('Titanic.1997.720p.BluRay.X264-AMIABLE.srt'))
 
         # 2. Safe ZIP extractor picks exact episode S01E02 from a SubDL season pack
         import io as _io
