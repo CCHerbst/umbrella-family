@@ -229,6 +229,39 @@ def _heuristic_classify_candidate(cand):
     }
 
 
+def _tighten_word_window(cue_start, cue_end, text, spans):
+    """Estimate exact millisecond mute bounds around matched term(s) inside a subtitle cue.
+
+    Preserves exact millisecond cue bounds on short cues (<= 2.2s). On longer multi-clause cues
+    (e.g. a 4.5s sentence with one curse word near the end), estimates the spoken word position
+    proportionally with a generous safety margin so muting targets the offending word rather
+    than blanking 4-5 seconds of clean surrounding dialogue.
+    """
+    cs = round(max(0.0, float(cue_start)), 3)
+    ce = round(max(cs + 0.4, float(cue_end)), 3)
+    dur = ce - cs
+    clean_txt = str(text or '')
+    n = len(clean_txt)
+    if dur <= 2.2 or not spans or n < 8:
+        return cs, ce
+    first_pos = min(s for s, _ in spans)
+    last_pos = max(e for _, e in spans)
+    frac_s = max(0.0, min(1.0, first_pos / float(n)))
+    frac_e = max(frac_s, min(1.0, last_pos / float(n)))
+    est_s = cs + dur * frac_s - 0.50
+    est_e = cs + dur * frac_e + 0.55
+    # Guarantee a minimum 1.25s mute window around the estimated spoken word
+    if est_e - est_s < 1.25:
+        mid = 0.5 * (est_s + est_e)
+        est_s = mid - 0.625
+        est_e = mid + 0.625
+    ws = round(max(cs, est_s), 3)
+    we = round(min(ce, est_e), 3)
+    if we - ws < 0.5:
+        return cs, ce
+    return ws, we
+
+
 def scan_cues_for_language(cues, custom_lexicon=None):
     """Pass 1: Deterministic dictionary & pattern scan across time-aligned cues with ±2 cue context."""
     lexicon = custom_lexicon if custom_lexicon is not None else DEFAULT_LANGUAGE_LEXICON
@@ -264,15 +297,18 @@ def scan_cues_for_language(cues, custom_lexicon=None):
 
         matches_for_cue = []
         for subtype, lvl, pat in compiled:
-            m = pat.search(text)
-            if m:
-                matches_for_cue.append((subtype, lvl, m.group(0)))
+            for m in pat.finditer(text):
+                matches_for_cue.append((subtype, lvl, m.group(0), m.start(), m.end()))
 
         if not matches_for_cue and cue.get('censoredIndicator'):
+            cs = round(max(0.0, float(cue['startSeconds'])), 3)
+            ce = round(max(cs + 0.5, float(cue['endSeconds'])), 3)
             candidates.append({
                 'cueIndex': cue['index'],
-                'startSeconds': int(cue['startSeconds']),
-                'endSeconds': max(int(cue['startSeconds']) + 1, int(round(cue['endSeconds']))),
+                'startSeconds': int(cs),
+                'endSeconds': max(int(cs) + 1, int(round(ce))),
+                'exactStartSeconds': cs,
+                'exactEndSeconds': ce,
                 'cueText': text,
                 'contextWindow': ctx_window,
                 'excerptRaw': excerpt_raw,
@@ -283,18 +319,23 @@ def scan_cues_for_language(cues, custom_lexicon=None):
             })
             continue
 
-        # Deduplicate per subtype on the same cue, keeping highest intensity
+        # Deduplicate per subtype on the same cue, keeping highest intensity + all matched character spans
         best_by_sub = {}
-        for subtype, lvl, term in matches_for_cue:
+        spans_by_sub = {}
+        for subtype, lvl, term, m_s, m_e in matches_for_cue:
+            spans_by_sub.setdefault(subtype, []).append((m_s, m_e))
             prev = best_by_sub.get(subtype)
             if prev is None or INTENSITY_RANK[lvl] > INTENSITY_RANK[prev[0]]:
                 best_by_sub[subtype] = (lvl, term)
 
         for subtype, (lvl, term) in best_by_sub.items():
+            ws, we = _tighten_word_window(cue['startSeconds'], cue['endSeconds'], text, spans_by_sub.get(subtype))
             candidates.append({
                 'cueIndex': cue['index'],
-                'startSeconds': int(cue['startSeconds']),
-                'endSeconds': max(int(cue['startSeconds']) + 1, int(round(cue['endSeconds']))),
+                'startSeconds': int(ws),
+                'endSeconds': max(int(ws) + 1, int(round(we))),
+                'exactStartSeconds': ws,
+                'exactEndSeconds': we,
                 'cueText': text,
                 'contextWindow': ctx_window,
                 'excerptRaw': excerpt_raw,
@@ -380,6 +421,8 @@ def detect_language_events(
         occurrences.append({
             'startSeconds': cand['startSeconds'],
             'endSeconds': cand['endSeconds'],
+            'exactStartSeconds': cand.get('exactStartSeconds', float(cand['startSeconds'])),
+            'exactEndSeconds': cand.get('exactEndSeconds', float(cand['endSeconds'])),
             'subtype': subtype,
             'intensity': intensity,
             'confidence': verdict.get('confidence') or 'medium',
@@ -502,6 +545,8 @@ def detect_language_events(
                 {
                     'startSeconds': it['startSeconds'],
                     'endSeconds': it['endSeconds'],
+                    'exactStartSeconds': it.get('exactStartSeconds', float(it['startSeconds'])),
+                    'exactEndSeconds': it.get('exactEndSeconds', float(it['endSeconds'])),
                     'subtype': it['subtype'],
                     'intensity': it['intensity'],
                     'detectionMethod': it['detectionMethod'],

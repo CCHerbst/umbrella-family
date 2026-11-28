@@ -265,6 +265,84 @@ class SubtitleDialogueWarpTests(unittest.TestCase):
         with self.assertRaisesRegex(f.FilterError, 'matching dialogue'):
             sync.align_subtitles(src, other)
 
+    def test_pure_python_extract_mkv_subtitles_zlib_and_aligns_offset(self):
+        import re
+        import zlib as _zlib
+
+        def ebml_vint_size(n):
+            if n < 0x7F:
+                return bytes([0x80 | n])
+            if n < 0x3FFF:
+                return bytes([0x40 | (n >> 8), n & 0xFF])
+            return bytes([0x20 | (n >> 16), (n >> 8) & 0xFF, n & 0xFF])
+
+        def el(eid_bytes, payload):
+            return eid_bytes + ebml_vint_size(len(payload)) + payload
+
+        def uint_bytes(val):
+            if val == 0:
+                return b'\x00'
+            out = []
+            while val:
+                out.append(val & 0xFF)
+                val >>= 8
+            return bytes(reversed(out))
+
+        # Build a realistic Matroska MKV with SeekHead, Info, Tracks (track 2 = rus, track 3 = eng zlib S_TEXT/UTF8),
+        # 12 shifted (+10.0s) Clusters, and trailing Cues index!
+        base_cues = self._base_cues()[:12]
+        info_el = el(b'\x15\x49\xa9\x66', el(b'\x2a\xd7\xb1', uint_bytes(1000000)))
+        rus_track = el(b'\xae',
+            el(b'\xd7', b'\x02') + el(b'\x83', b'\x11') + el(b'\x86', b'S_TEXT/UTF8') + el(b'\x22\xb5\x9c', b'rus'))
+        eng_comp = el(b'\x6d\x80', el(b'\x62\x40', el(b'\x50\x34', el(b'\x42\x54', b'\x00'))))
+        eng_track = el(b'\xae',
+            el(b'\xd7', b'\x03') + el(b'\x83', b'\x11') + el(b'\x86', b'S_TEXT/UTF8')
+            + el(b'\x22\xb5\x9c', b'eng') + el(b'\x53\x6e', b'English Full') + eng_comp)
+        tracks_el = el(b'\x16\x54\xae\x6b', rus_track + eng_track)
+
+        clusters = bytearray()
+        cue_points = bytearray()
+        # Placeholder SeekHead padded to fixed length after calculating Cues offset
+        # Layout inside Segment: Info + Tracks + Clusters + Cues (SeekHead omitted -> tail Cues fallback OR included!)
+        prefix_body = info_el + tracks_el
+        for s, e, txt in base_cues:
+            shifted_ms = int(round((s + 10.0) * 1000))
+            dur_ms = int(round((e - s) * 1000))
+            cluster_rel_pos = len(prefix_body) + len(clusters)
+            comp_payload = _zlib.compress(txt.encode('utf-8'))
+            # Block: track 3 (vint 0x83), rel_ts=0 (0x0000), flags=0x00, compressed text
+            blk = b'\x83\x00\x00\x00' + comp_payload
+            bg = el(b'\xa0', el(b'\xa1', blk) + el(b'\x9b', uint_bytes(dur_ms)))
+            cluster_el = el(b'\x1f\x43\xb6\x75', el(b'\xe7', uint_bytes(shifted_ms)) + bg)
+            clusters.extend(cluster_el)
+            cue_points.extend(el(b'\xbb',
+                el(b'\xb3', uint_bytes(shifted_ms))
+                + el(b'\xb7', el(b'\xf1', uint_bytes(cluster_rel_pos)))))
+        cues_el = el(b'\x1c\x53\xbb\x6b', bytes(cue_points))
+        ebml_hdr = el(b'\x1a\x45\xdf\xa3', el(b'\x42\x82', b'matroska'))
+        seg_body = prefix_body + bytes(clusters) + cues_el
+        mkv_bytes = ebml_hdr + b'\x18\x53\x80\x67' + ebml_vint_size(len(seg_body)) + seg_body
+
+        def fake_range_req(method, url, headers=None, **kw):
+            rng = (headers or {}).get('Range', '')
+            m = re.match(r'^bytes=(\d+)-(\d+)$', rng)
+            lo, hi = int(m.group(1)), min(len(mkv_bytes) - 1, int(m.group(2)))
+            chunk = mkv_bytes[lo:hi + 1]
+            return Mock(
+                status_code=206,
+                headers={'Content-Range': 'bytes %d-%d/%d' % (lo, hi, len(mkv_bytes))},
+                iter_content=lambda chunk_size=16384: [chunk],
+                close=Mock(),
+            )
+
+        res = sync.extract_mkv_subtitles('https://cdn.example/Titanic.4K.HEVC.mkv', language='en', request=fake_range_req)
+        self.assertIsNotNone(res)
+        self.assertTrue(res['partial'])
+        self.assertEqual(res['language'], 'eng')
+        self.assertEqual(res['cue_count'], 12)
+        report = sync.align_subtitles(make_srt(base_cues), res['srt'])
+        self.assertAlmostEqual(report['time_map']['offset'], 10.0, delta=0.1)
+
 
 class MoviehashSubtitlesAndPersistenceTests(unittest.TestCase):
     def test_moviehash_search_and_ranking(self):

@@ -113,10 +113,9 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: Automatic English (or configured language) audio & subtitle track selection at playback start '
-        '(skipping commentary/forced tracks while keeping CleanCut ******* masked CC active); '
-        'CleanCut CC word masking, strict file-hash/release auto-alignment with probed-FPS sanity guard, '
-        'and full CleanCut category enforcement.' % beta)
+        'Beta %s: Pure-Python embedded MKV text subtitle extractor (S_TEXT/UTF8 & ASS/SSA over HTTP Range, zero ffmpeg) '
+        'for pinpoint automatic CleanCut alignment on any MKV/4K HEVC cut; tight ±0.30s CleanCut mute padding + '
+        'millisecond-accurate language windows; fixed English audio switch preserving enabled ******* masked CC.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

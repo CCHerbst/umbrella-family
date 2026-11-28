@@ -816,6 +816,23 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertIn('drawings, sketches', guide_schema.EXTRACTION_SYSTEM_PROMPT.lower())
         self.assertIn('unbroken startseconds-to-endseconds', guide_schema.EXTRACTION_SYSTEM_PROMPT.lower())
 
+    def test_language_detector_preserves_milliseconds_and_tightens_long_cues(self):
+        srt = (
+            '1\n00:03:18,365 --> 00:03:19,491\nYou are so full of shit, boss.\n\n'
+            '2\n00:04:10,200 --> 00:04:15,200\nWell listen carefully everyone because I have had quite enough of that bullshit.\n'
+        )
+        res = language_detector.detect_language_events(srt, evidence_id='src_01', edition_match='probable')
+        self.assertEqual(len(res['events']), 2)
+        # Short cue (1.126s) keeps exact millisecond bounds!
+        occ0 = res['events'][0]['occurrences'][0]
+        self.assertAlmostEqual(occ0['exactStartSeconds'], 198.365, places=3)
+        self.assertAlmostEqual(occ0['exactEndSeconds'], 199.491, places=3)
+        # Long 5.0s cue tightens tightly around "bullshit" near the end instead of muting all 5.0s!
+        occ1 = res['events'][1]['occurrences'][0]
+        self.assertGreater(occ1['exactStartSeconds'], 252.5)
+        self.assertLessEqual(occ1['exactEndSeconds'], 255.2)
+        self.assertLess(occ1['exactEndSeconds'] - occ1['exactStartSeconds'], 2.5)
+
 
 class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
     def test_search_parental_guides_omits_response_format_and_falls_back_to_online_and_prose(self):

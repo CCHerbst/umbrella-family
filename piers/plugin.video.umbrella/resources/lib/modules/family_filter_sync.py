@@ -6,6 +6,7 @@ dependency. Designed to work identically on Fire TV Stick, macOS, Linux, and
 Windows before playback starts. Alignment proposals always require adult review.
 """
 import bisect
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from html import unescape
 import math
@@ -14,6 +15,7 @@ import statistics
 import struct
 import unicodedata
 from urllib.parse import parse_qsl, urlsplit
+import zlib
 
 from resources.lib.modules.family_filters import FilterError, MAX_BYTES, MAX_SECONDS, number, timestamp
 
@@ -539,6 +541,566 @@ def extract_mp4_subtitles(stream_url, language='en', request=None, timeout=(2.5,
         srt = '\n\n'.join('%d\n%s --> %s\n%s' % (i + 1, _format_srt_time(a), _format_srt_time(b), txt)
                           for i, (a, b, txt) in enumerate(cues)) + '\n'
         return {'srt': srt, 'language': track['language'], 'codec': track['codec'], 'cue_count': len(cues)}
+    except Exception:
+        return None
+    finally:
+        if session is not None:
+            session.close()
+
+
+_MKV_TEXT_SUB_CODECS = frozenset(('s_text/utf8', 's_text/ass', 's_text/ssa', 's_text/webvtt', 's_text/ascii'))
+_MKV_COMMENTARY_RE = re.compile(r'(?i)\b(?:commentary|director|signs|songs|forced)\b')
+
+
+def _strip_ass_dialogue(raw_text):
+    """Extract clean spoken text from a Matroska S_TEXT/ASS or S_TEXT/SSA block payload."""
+    text = str(raw_text or '')
+    # Matroska ASS block format: ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+    parts = text.split(',', 8)
+    if len(parts) == 9:
+        text = parts[8]
+    text = re.sub(r'\{[^}]*\}', '', text)
+    text = text.replace('\\N', ' ').replace('\\n', ' ').replace('\\h', ' ')
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def _parse_mkv_seekhead(buf, start, end):
+    """Parse EBML SeekHead (0x114D9B74) -> dict mapping target element ID int to relative Segment offset."""
+    targets = {}
+    p = start
+    for _ in range(128):
+        if p >= end:
+            break
+        eid, p = _ebml_vint(buf, p, keep_marker=True)
+        size, p = _ebml_vint(buf, p, keep_marker=False)
+        if eid is None or size is None or size < 0 or p + size > end:
+            break
+        if eid == 0x4DBB:  # Seek
+            sp, send = p, p + size
+            seek_id, seek_pos = None, None
+            for _ in range(16):
+                if sp >= send:
+                    break
+                seid, sp = _ebml_vint(buf, sp, keep_marker=True)
+                ssize, sp = _ebml_vint(buf, sp, keep_marker=False)
+                if seid is None or ssize is None or ssize < 0 or sp + ssize > send:
+                    break
+                val = buf[sp:sp + ssize]
+                if seid == 0x53AB and 1 <= ssize <= 4:
+                    seek_id = _ebml_uint(val)
+                elif seid == 0x53AC and 1 <= ssize <= 8:
+                    seek_pos = _ebml_uint(val)
+                sp += ssize
+            if seek_id is not None and seek_pos is not None and seek_id not in targets:
+                targets[seek_id] = seek_pos
+        p += size
+    return targets
+
+
+def _parse_mkv_text_tracks(buf, start, end):
+    """Parse MKV Tracks (0x1654AE6B) returning text subtitle tracks with compression metadata."""
+    tracks = []
+    p = start
+    for _ in range(256):
+        if p >= end:
+            break
+        eid, p = _ebml_vint(buf, p, keep_marker=True)
+        size, p = _ebml_vint(buf, p, keep_marker=False)
+        if eid is None or size is None or size < 0:
+            break
+        stop = min(end, p + size)
+        if eid == 0xAE:  # TrackEntry
+            tp = p
+            track_num, track_type, codec, lang, name = None, None, '', 'und', ''
+            flag_default, flag_forced = 1, 0
+            comp_algo, comp_settings = None, b''
+            for _ in range(128):
+                if tp >= stop:
+                    break
+                teid, tp = _ebml_vint(buf, tp, keep_marker=True)
+                tsize, tp = _ebml_vint(buf, tp, keep_marker=False)
+                if teid is None or tsize is None or tsize < 0 or tp + tsize > stop:
+                    break
+                payload = buf[tp:tp + tsize]
+                if teid == 0xD7 and 1 <= tsize <= 4:
+                    track_num = _ebml_uint(payload)
+                elif teid == 0x83 and 1 <= tsize <= 4:
+                    track_type = _ebml_uint(payload)
+                elif teid == 0x86 and tsize <= 64:
+                    codec = payload.decode('ascii', 'ignore').strip('\x00')
+                elif teid in (0x22B59C, 0x22B59D) and tsize <= 32:
+                    lang = payload.decode('ascii', 'ignore').strip('\x00').lower() or 'und'
+                elif teid == 0x536E and tsize <= 256:
+                    name = payload.decode('utf-8', 'ignore').strip('\x00')
+                elif teid == 0x88 and 1 <= tsize <= 4:
+                    flag_default = _ebml_uint(payload)
+                elif teid == 0x55AA and 1 <= tsize <= 4:
+                    flag_forced = _ebml_uint(payload)
+                elif teid == 0x6D80:  # ContentEncodings
+                    ep, eend = tp, tp + tsize
+                    for _ in range(16):
+                        if ep >= eend:
+                            break
+                        ceid, ep = _ebml_vint(buf, ep, keep_marker=True)
+                        csize, ep = _ebml_vint(buf, ep, keep_marker=False)
+                        if ceid is None or csize is None or csize < 0 or ep + csize > eend:
+                            break
+                        if ceid == 0x6240:  # ContentEncoding
+                            kp, kend = ep, ep + csize
+                            for _ in range(16):
+                                if kp >= kend:
+                                    break
+                                keid, kp = _ebml_vint(buf, kp, keep_marker=True)
+                                ksize, kp = _ebml_vint(buf, kp, keep_marker=False)
+                                if keid is None or ksize is None or ksize < 0 or kp + ksize > kend:
+                                    break
+                                if keid == 0x5034:  # ContentCompression
+                                    mp, mend = kp, kp + ksize
+                                    comp_algo = 0  # Matroska default when ContentCompAlgo omitted is 0 (zlib)
+                                    for _ in range(8):
+                                        if mp >= mend:
+                                            break
+                                        meid, mp = _ebml_vint(buf, mp, keep_marker=True)
+                                        msize, mp = _ebml_vint(buf, mp, keep_marker=False)
+                                        if meid is None or msize is None or msize < 0 or mp + msize > mend:
+                                            break
+                                        if meid == 0x4254 and 1 <= msize <= 4:
+                                            comp_algo = _ebml_uint(buf[mp:mp + msize])
+                                        elif meid == 0x4255 and msize <= 64:
+                                            comp_settings = bytes(buf[mp:mp + msize])
+                                        mp += msize
+                                kp += ksize
+                        ep += csize
+                tp += tsize
+            if track_type == 17 and track_num and codec.lower() in _MKV_TEXT_SUB_CODECS:
+                tracks.append({
+                    'number': track_num,
+                    'codec': codec,
+                    'language': lang,
+                    'name': name,
+                    'default': bool(flag_default),
+                    'forced': bool(flag_forced),
+                    'comp_algo': comp_algo,
+                    'comp_settings': comp_settings,
+                })
+        if p + size > end:
+            break
+        p += size
+    return tracks
+
+
+def parse_mkv_subtitle_layout(data):
+    """Parse MKV header for Segment data offset, TimestampScale, SeekHead offsets, and text subtitle tracks."""
+    if not data or len(data) < 16 or data[:4] != b'\x1a\x45\xdf\xa3':
+        return None
+    pos, steps = 0, 0
+    segment_data_pos = None
+    timestamp_scale = 1000000
+    duration = None
+    seeks = {}
+    text_tracks = []
+    while pos < len(data) and steps < 200:
+        steps += 1
+        eid, pos = _ebml_vint(data, pos, keep_marker=True)
+        size, pos = _ebml_vint(data, pos, keep_marker=False)
+        if eid is None or size is None:
+            break
+        if eid == 0x18538067:  # Segment
+            segment_data_pos = pos
+            seg_end = len(data) if size < 0 else min(len(data), pos + size)
+            sp = pos
+            for _ in range(200):
+                if sp >= seg_end:
+                    break
+                ceid, sp = _ebml_vint(data, sp, keep_marker=True)
+                csize, sp = _ebml_vint(data, sp, keep_marker=False)
+                if ceid is None or csize is None:
+                    break
+                if ceid == 0x1F43B675:  # Cluster
+                    break
+                cend = seg_end if csize < 0 else min(seg_end, sp + csize)
+                if ceid == 0x114D9B74:  # SeekHead
+                    for k, v in _parse_mkv_seekhead(data, sp, cend).items():
+                        seeks.setdefault(k, v)
+                elif ceid == 0x1549A966:  # Info
+                    ip, raw_dur = sp, None
+                    for _ in range(128):
+                        if ip >= cend:
+                            break
+                        ieid, ip = _ebml_vint(data, ip, keep_marker=True)
+                        isize, ip = _ebml_vint(data, ip, keep_marker=False)
+                        if ieid is None or isize is None or isize < 0 or ip + isize > cend:
+                            break
+                        if ieid == 0x2AD7B1 and 1 <= isize <= 8:
+                            timestamp_scale = _ebml_uint(data[ip:ip + isize]) or 1000000
+                        elif ieid == 0x4489 and isize in (4, 8):
+                            raw_dur = _ebml_float(data[ip:ip + isize])
+                        ip += isize
+                    if raw_dur is not None and math.isfinite(raw_dur) and raw_dur > 0:
+                        sec = raw_dur * timestamp_scale / 1e9
+                        if 0 < sec <= MAX_SECONDS:
+                            duration = sec
+                elif ceid == 0x1654AE6B:  # Tracks
+                    text_tracks.extend(_parse_mkv_text_tracks(data, sp, cend))
+                if csize < 0 or sp + csize > seg_end:
+                    break
+                sp += csize
+            break
+        if size < 0 or pos + size > len(data):
+            break
+        pos += size
+    if segment_data_pos is None:
+        return None
+    return {
+        'segment_data_pos': segment_data_pos,
+        'timestamp_scale': timestamp_scale,
+        'duration': duration,
+        'seeks': seeks,
+        'text_tracks': text_tracks,
+    }
+
+
+def parse_mkv_cues(buf, segment_data_pos, timestamp_scale=1000000):
+    """Parse an MKV Cues (0x1C53BB6B) blob into sorted (time_sec, abs_cluster_offset) entries."""
+    idx = buf.find(b'\x1c\x53\xbb\x6b')
+    if idx < 0:
+        return []
+    eid, p = _ebml_vint(buf, idx, keep_marker=True)
+    size, p = _ebml_vint(buf, p, keep_marker=False)
+    if eid != 0x1C53BB6B or size is None:
+        return []
+    end = len(buf) if size < 0 else min(len(buf), p + size)
+    entries = []
+    seen_pos = set()
+    for _ in range(25000):
+        if p >= end:
+            break
+        ceid, p = _ebml_vint(buf, p, keep_marker=True)
+        csize, p = _ebml_vint(buf, p, keep_marker=False)
+        if ceid is None or csize is None or csize < 0 or p + csize > end:
+            break
+        if ceid == 0xBB:  # CuePoint
+            qp, qend = p, p + csize
+            cue_time = None
+            cluster_rel = None
+            for _ in range(32):
+                if qp >= qend:
+                    break
+                qeid, qp = _ebml_vint(buf, qp, keep_marker=True)
+                qsize, qp = _ebml_vint(buf, qp, keep_marker=False)
+                if qeid is None or qsize is None or qsize < 0 or qp + qsize > qend:
+                    break
+                if qeid == 0xB3 and 1 <= qsize <= 8:
+                    cue_time = _ebml_uint(buf[qp:qp + qsize])
+                elif qeid == 0xB7 and cluster_rel is None:  # CueTrackPositions
+                    tp, tend = qp, qp + qsize
+                    for _ in range(16):
+                        if tp >= tend:
+                            break
+                        teid, tp = _ebml_vint(buf, tp, keep_marker=True)
+                        tsize, tp = _ebml_vint(buf, tp, keep_marker=False)
+                        if teid is None or tsize is None or tsize < 0 or tp + tsize > tend:
+                            break
+                        if teid == 0xF1 and 1 <= tsize <= 8:
+                            cluster_rel = _ebml_uint(buf[tp:tp + tsize])
+                        tp += tsize
+                qp += qsize
+            if cue_time is not None and cluster_rel is not None:
+                abs_off = segment_data_pos + cluster_rel
+                if abs_off not in seen_pos:
+                    seen_pos.add(abs_off)
+                    entries.append((cue_time * timestamp_scale / 1e9, abs_off))
+        p += csize
+    entries.sort(key=lambda item: item[0])
+    return entries
+
+
+def parse_mkv_cluster_subtitles(buf, track_info, timestamp_scale=1000000):
+    """Extract (start_sec, end_sec, text) cues for one MKV text track from a buffer starting at a Cluster."""
+    target_num = int(track_info['number'])
+    codec_low = str(track_info.get('codec') or '').lower()
+    is_ass = codec_low in ('s_text/ass', 's_text/ssa')
+    comp_algo = track_info.get('comp_algo')
+    comp_settings = track_info.get('comp_settings') or b''
+
+    def _decode_block(block_bytes, cluster_ts, block_dur):
+        if not block_bytes or len(block_bytes) < 4:
+            return None
+        tnum, bp = _ebml_vint(block_bytes, 0, keep_marker=False)
+        if tnum != target_num or bp + 3 > len(block_bytes):
+            return None
+        rel_ts = struct.unpack('>h', block_bytes[bp:bp + 2])[0]
+        flags = block_bytes[bp + 2]
+        if (flags & 0x06) != 0:  # Lacing is unused for text subtitles; skip safely if present
+            return None
+        payload = bytes(block_bytes[bp + 3:])
+        if not payload:
+            return None
+        if comp_algo == 0:
+            try:
+                payload = zlib.decompress(payload)
+            except Exception:
+                return None
+        elif comp_algo == 3 and comp_settings:
+            payload = comp_settings + payload
+        elif comp_algo is not None and comp_algo not in (0, 3):
+            return None
+        try:
+            text = payload.decode('utf-8-sig', 'ignore').strip()
+        except Exception:
+            return None
+        if is_ass:
+            text = _strip_ass_dialogue(text)
+        else:
+            text = re.sub(r'<[^>]*>|\{[^}]*\}', '', text)
+            text = re.sub(r'\s+', ' ', text).strip()
+        if not text:
+            return None
+        start_sec = (cluster_ts + rel_ts) * timestamp_scale / 1e9
+        if start_sec < 0 or start_sec > MAX_SECONDS:
+            return None
+        dur_sec = (block_dur * timestamp_scale / 1e9) if (block_dur and block_dur > 0) else 2.5
+        dur_sec = max(0.4, min(15.0, dur_sec))
+        return (start_sec, start_sec + dur_sec, text)
+
+    cues = []
+    pos = buf.find(b'\x1f\x43\xb6\x75')
+    clusters_scanned = 0
+    while 0 <= pos < len(buf) - 8 and clusters_scanned < 24:
+        clusters_scanned += 1
+        eid, p = _ebml_vint(buf, pos, keep_marker=True)
+        size, p = _ebml_vint(buf, p, keep_marker=False)
+        if eid != 0x1F43B675 or size is None:
+            break
+        cend = len(buf) if size < 0 else min(len(buf), p + size)
+        cluster_ts = None
+        cp = p
+        for _ in range(4000):
+            if cp >= cend:
+                break
+            beid, cp = _ebml_vint(buf, cp, keep_marker=True)
+            bsize, cp = _ebml_vint(buf, cp, keep_marker=False)
+            if beid is None or bsize is None or bsize < 0:
+                break
+            if cp + bsize > cend:
+                break
+            if beid == 0xE7 and 1 <= bsize <= 8:  # Cluster Timestamp
+                cluster_ts = _ebml_uint(buf[cp:cp + bsize])
+            elif beid == 0xA3 and cluster_ts is not None:  # SimpleBlock
+                item = _decode_block(buf[cp:cp + bsize], cluster_ts, None)
+                if item:
+                    cues.append(item)
+            elif beid == 0xA0 and cluster_ts is not None:  # BlockGroup
+                gp, gend = cp, cp + bsize
+                blk_raw, blk_dur = None, None
+                for _ in range(16):
+                    if gp >= gend:
+                        break
+                    geid, gp = _ebml_vint(buf, gp, keep_marker=True)
+                    gsize, gp = _ebml_vint(buf, gp, keep_marker=False)
+                    if geid is None or gsize is None or gsize < 0 or gp + gsize > gend:
+                        break
+                    if geid == 0xA1:  # Block
+                        blk_raw = buf[gp:gp + gsize]
+                    elif geid == 0x9B and 1 <= gsize <= 8:  # BlockDuration
+                        blk_dur = _ebml_uint(buf[gp:gp + gsize])
+                    gp += gsize
+                if blk_raw:
+                    item = _decode_block(blk_raw, cluster_ts, blk_dur)
+                    if item:
+                        cues.append(item)
+            cp += bsize
+        if size < 0 or p + size >= len(buf):
+            break
+        next_pos = p + size
+        pos = buf.find(b'\x1f\x43\xb6\x75', next_pos)
+    return cues
+
+
+def extract_mkv_subtitles(stream_url, language='en', request=None, timeout=(3.0, 5.5), max_samples=20, cancelled=None):
+    """Pure-Python HTTP Range sampling of embedded MKV text subtitles (S_TEXT/UTF8, ASS/SSA, WebVTT).
+
+    Zero ffmpeg required. Reads the MKV Tracks + Cues index and samples ~20 evenly spaced Clusters
+    across the movie to collect exact millisecond dialogue cues straight from the stream binary
+    for pinpoint CleanCut auto-alignment. Returns {'srt': str, ..., 'partial': True} or None.
+    """
+    url, base_headers = _parse_stream_url(stream_url)
+    if not url:
+        return None
+    cancel_fn = cancelled or (lambda: False)
+    session = None
+    if request is None:
+        try:
+            from requests import Session
+            session = Session()
+            session.trust_env = False
+            request = session.request
+        except Exception:
+            return None
+
+    def fetch_range(start, end):
+        if cancel_fn():
+            return None, None
+        headers = dict(base_headers)
+        headers['Range'] = 'bytes=%d-%d' % (max(0, int(start)), max(0, int(end)))
+        resp = None
+        try:
+            resp = request('GET', url, headers=headers, timeout=timeout, stream=True, allow_redirects=True)
+            if resp.status_code != 206:
+                return None, None
+            cr = resp.headers.get('Content-Range', '')
+            match = re.match(r'^bytes\s+(\d+)-(\d+)/(\d+)$', cr.strip())
+            total_size = int(match.group(3)) if match else None
+            return _read_bounded(resp, int(end) - int(start) + 1), total_size
+        except Exception:
+            return None, None
+        finally:
+            if resp is not None:
+                resp.close()
+
+    try:
+        head, total_size = fetch_range(0, 524287)
+        if not head or len(head) < 16 or head[:4] != b'\x1a\x45\xdf\xa3':
+            return None
+        layout = parse_mkv_subtitle_layout(head)
+        if not layout:
+            return None
+        seg_pos = layout['segment_data_pos']
+        ts_scale = layout['timestamp_scale']
+        seeks = layout['seeks']
+        text_tracks = list(layout['text_tracks'])
+
+        # If Tracks lived past the first 512 KiB (e.g. large attachments), follow SeekHead
+        if not text_tracks and 0x1654AE6B in seeks:
+            t_off = seg_pos + seeks[0x1654AE6B]
+            t_end = min(total_size - 1, t_off + 262143) if total_size else (t_off + 262143)
+            t_blob, _ = fetch_range(t_off, t_end)
+            if t_blob:
+                idx = t_blob.find(b'\x16\x54\xae\x6b')
+                if idx >= 0:
+                    _, tp = _ebml_vint(t_blob, idx, keep_marker=True)
+                    tsize, tp = _ebml_vint(t_blob, tp, keep_marker=False)
+                    if tsize is not None:
+                        tend = len(t_blob) if tsize < 0 else min(len(t_blob), tp + tsize)
+                        text_tracks.extend(_parse_mkv_text_tracks(t_blob, tp, tend))
+        if not text_tracks or cancel_fn():
+            return None
+
+        # Choose the best matching-language (default English), non-forced, non-commentary text track
+        base_lang = str(language or 'en').strip().lower().split('-')[0]
+        wanted = set(ISO639_1_TO_2.get(base_lang, (base_lang,))) | {base_lang}
+        lang_tracks = [
+            t for t in text_tracks
+            if (t['language'] in wanted) or (t['language'] == 'und' and len(text_tracks) == 1)
+        ]
+        if not lang_tracks:
+            return None
+        lang_tracks.sort(key=lambda t: (
+            1 if (t['forced'] or _MKV_COMMENTARY_RE.search(t['name'])) else 0,
+            0 if t['language'] in wanted else 1,
+            0 if t['default'] else 1,
+            t['number'],
+        ))
+        chosen = lang_tracks[0]
+
+        # Locate and fetch Cues seek index
+        cues_entries = []
+        if 0x1C53BB6B in seeks:
+            c_off = seg_pos + seeks[0x1C53BB6B]
+            c_end = min(total_size - 1, c_off + 524287) if total_size else (c_off + 524287)
+            c_blob, _ = fetch_range(c_off, c_end)
+            if c_blob:
+                cues_entries = parse_mkv_cues(c_blob, seg_pos, ts_scale)
+        if not cues_entries:
+            cues_entries = parse_mkv_cues(head, seg_pos, ts_scale)
+        if not cues_entries and total_size and total_size > 65536:
+            tail_start = max(0, total_size - 524288)
+            tail_blob, _ = fetch_range(tail_start, total_size - 1)
+            if tail_blob:
+                cues_entries = parse_mkv_cues(tail_blob, seg_pos, ts_scale)
+        if not cues_entries or cancel_fn():
+            return None
+
+        # Pick ~20 evenly distributed Cluster byte offsets across the full timeline (biasing early + spread)
+        n_cues = len(cues_entries)
+        sample_offsets = []
+        seen_idx = set()
+        if n_cues <= max_samples:
+            sample_offsets = [off for _, off in cues_entries]
+        else:
+            # Start after the first ~1.5% (past opening logos) through 95%
+            lo_idx = min(n_cues - 1, max(0, int(n_cues * 0.01)))
+            hi_idx = min(n_cues - 1, max(lo_idx + 1, int(n_cues * 0.95)))
+            step = (hi_idx - lo_idx) / float(max(1, max_samples - 1))
+            for i in range(max_samples):
+                idx = int(round(lo_idx + i * step))
+                if idx not in seen_idx and 0 <= idx < n_cues:
+                    seen_idx.add(idx)
+                    sample_offsets.append(cues_entries[idx][1])
+
+        chunk_bytes = 393216  # 384 KiB per sampled cluster (fast even on high-bitrate 4K HEVC)
+
+        def _sample_one(abs_off):
+            if cancel_fn():
+                return []
+            end_off = min(total_size - 1, abs_off + chunk_bytes - 1) if total_size else (abs_off + chunk_bytes - 1)
+            blob, _ = fetch_range(abs_off, end_off)
+            if not blob:
+                return []
+            return parse_mkv_cluster_subtitles(blob, chosen, ts_scale)
+
+        raw_cues = []
+        if session is not None:
+            # requests.Session is not guaranteed thread-safe across shared adapters; use bounded sequential/pool safely
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                def _sample_thread(abs_off):
+                    if cancel_fn():
+                        return []
+                    from requests import Session as _Sess
+                    s = _Sess()
+                    s.trust_env = False
+                    try:
+                        headers = dict(base_headers)
+                        end_off = min(total_size - 1, abs_off + chunk_bytes - 1) if total_size else (abs_off + chunk_bytes - 1)
+                        headers['Range'] = 'bytes=%d-%d' % (abs_off, end_off)
+                        r = s.request('GET', url, headers=headers, timeout=timeout, stream=True, allow_redirects=True)
+                        try:
+                            if r.status_code != 206:
+                                return []
+                            blob = _read_bounded(r, chunk_bytes)
+                            return parse_mkv_cluster_subtitles(blob, chosen, ts_scale)
+                        finally:
+                            r.close()
+                    except Exception:
+                        return []
+                    finally:
+                        s.close()
+                for res in pool.map(_sample_thread, sample_offsets):
+                    raw_cues.extend(res)
+        else:
+            for abs_off in sample_offsets:
+                raw_cues.extend(_sample_one(abs_off))
+
+        if len(raw_cues) < 6:
+            return None
+        deduped = []
+        seen_cues = set()
+        for a, b, txt in sorted(raw_cues, key=lambda c: (c[0], c[1])):
+            key = (round(a, 2), txt)
+            if key in seen_cues:
+                continue
+            seen_cues.add(key)
+            deduped.append((a, b, txt))
+        srt = '\n\n'.join('%d\n%s --> %s\n%s' % (i + 1, _format_srt_time(a), _format_srt_time(b), txt)
+                          for i, (a, b, txt) in enumerate(deduped)) + '\n'
+        return {
+            'srt': srt,
+            'language': chosen['language'],
+            'codec': chosen['codec'],
+            'track_name': chosen['name'],
+            'cue_count': len(deduped),
+            'partial': True,
+        }
     except Exception:
         return None
     finally:

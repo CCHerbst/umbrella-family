@@ -503,14 +503,22 @@ def validate_event(raw, sources_by_id, runtime_seconds=None, strict_ids=True):
                 continue
             os_i, oe_i = int(round(float(os_val))), int(round(float(oe_val)))
             if os_i >= 0 and oe_i > os_i:
-                clean_occ.append({
+                occ_entry = {
                     'startSeconds': os_i,
                     'endSeconds': oe_i,
                     'timeFrame': format_time_frame(os_i, oe_i, timing_status),
                     'subtype': normalize_guide_category(occ.get('subtype')) or primary,
                     'intensity': normalize_guide_intensity(occ.get('intensity')) or computed_intensity,
                     'detectionMethod': sanitize_clinical_text(occ.get('detectionMethod') or 'hybrid', 40),
-                })
+                }
+                ex_s = occ.get('exactStartSeconds')
+                ex_e = occ.get('exactEndSeconds')
+                if ex_s is not None and ex_e is not None:
+                    ex_sf, ex_ef = round(max(0.0, float(ex_s)), 3), round(float(ex_e), 3)
+                    if ex_ef > ex_sf:
+                        occ_entry['exactStartSeconds'] = ex_sf
+                        occ_entry['exactEndSeconds'] = ex_ef
+                clean_occ.append(occ_entry)
         if clean_occ:
             event['occurrences'] = clean_occ
             event['occurrenceCount'] = len(clean_occ)
@@ -999,11 +1007,13 @@ def guide_to_filter_sheet_payload(guide, version_label='Standard', options=None)
         row_int = highest_intensity(row_cats)
         raw_row_action = str(row.get('action') or '').strip().lower()
         row_action = raw_row_action if raw_row_action in ('skip', 'mute') else ('mute' if is_lang else 'skip')
-        # Tight individual mute/skip cues for grouped language occurrences
+        # Tight individual mute/skip cues for grouped language occurrences (preserving millisecond precision!)
         if is_lang and row.get('occurrences'):
             for occ in row['occurrences']:
-                s_val = max(0, int(occ['startSeconds']))
-                e_val = int(occ['endSeconds'])
+                raw_s = occ.get('exactStartSeconds', occ['startSeconds'])
+                raw_e = occ.get('exactEndSeconds', occ['endSeconds'])
+                s_val = round(max(0.0, float(raw_s)), 3)
+                e_val = round(float(raw_e), 3)
                 if e_val <= s_val:
                     continue
                 segments.append({

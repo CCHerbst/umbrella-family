@@ -494,8 +494,9 @@ def map_time(seconds, time_map=None):
     raise FilterError('Unsupported timing map mode')
 
 
-def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False, allow_empty=False, time_map=None):
+def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False, allow_empty=False, time_map=None, mute_padding=None):
     offset, padding = number(offset, -3600, 3600), number(padding, 0, 10)
+    mute_pad = padding if mute_padding is None else number(mute_padding, 0, 10)
     thresholds = thresholds or {}
     actions = {'skip': [], 'mute': []}
     for row in data['segments']:
@@ -506,7 +507,8 @@ def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False, a
         mapped_end = map_time(row['end'], time_map)
         if mapped_end <= mapped_start:
             raise FilterError('Timing map collapsed a filter segment')
-        start, end = mapped_start + offset - padding, mapped_end + offset + padding
+        pad = mute_pad if action == 'mute' else padding
+        start, end = mapped_start + offset - pad, mapped_end + offset + pad
         if end <= 0:
             raise FilterError('Timing adjustment moves a filter before the video')
         actions[action].append((max(0, start), number(end)))
