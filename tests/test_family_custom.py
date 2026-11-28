@@ -385,6 +385,17 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
         self.assertIn('removed', win.props['family.picker.sel_skips_sub'])
         self.control.dialog.textviewer.assert_called_once()
 
+        # Single CleanCut version ALSO shows the rich split-pane XML picker with tailored single-version labels!
+        created.clear()
+        self.control.dialog.textviewer.reset_mock()
+        with unittest.mock.patch.dict(sys.modules, {'xbmcgui': fake_xbmcgui}):
+            single_chosen = picker.choose_cleancut_version('Titanic (1997)', [items[0]], self.control)
+        self.assertEqual(single_chosen['id'], items[0]['id'])
+        self.assertEqual(len(created), 1)
+        self.assertIn('1 version saved', created[0].props['family.picker.subtitle'])
+        self.assertEqual(created[0].props['family.picker.watch_label'], 'Watch with this version')
+        self.assertEqual(created[0].props['family.picker.compare_label'], 'Full scene list')
+
 
 if __name__ == '__main__':
     unittest.main()

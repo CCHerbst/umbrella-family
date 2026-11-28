@@ -279,11 +279,8 @@ def browse_custom(base_url, player, control, request=None, prefetched_items=None
     if not items:
         raise FilterError('No saved CleanCut filters found for ' + str(player.name))
 
-    if len(items) == 1:
-        chosen = items[0]
-    else:
-        from resources.lib.modules.family_filter_picker_ui import choose_cleancut_version
-        chosen = choose_cleancut_version(str(player.name), items, control)
+    from resources.lib.modules.family_filter_picker_ui import choose_cleancut_version
+    chosen = choose_cleancut_version(str(player.name), items, control)
 
     progress.create('CleanCut', 'Downloading CleanCut filter...')
     try:

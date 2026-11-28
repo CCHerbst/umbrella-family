@@ -209,11 +209,11 @@
             <control type="label">
                 <left>132</left><top>896</top><width>620</width><height>44</height>
                 <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
-                <label>Press OK on a version to watch  ·  Right arrow for Compare</label>
+                <label>$INFO[Window().Property(family.picker.footer_hint)]</label>
             </control>
             <control type="button" id="100">
                 <left>772</left><top>888</top><width>376</width><height>58</height>
-                <font>font13</font><label>Watch selected version</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <font>font13</font><label>$INFO[Window().Property(family.picker.watch_label)]</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
                 <textcolor>FFBFDBFE</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
                 <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
                 <texturenofocus border="16" colordiffuse="332563EB">common/umbdialog.png</texturenofocus>
@@ -221,7 +221,7 @@
             </control>
             <control type="button" id="101">
                 <left>1168</left><top>888</top><width>360</width><height>58</height>
-                <font>font13</font><label>Compare all versions</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <font>font13</font><label>$INFO[Window().Property(family.picker.compare_label)]</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
                 <textcolor>FFE2E8F0</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
                 <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
                 <texturenofocus border="16" colordiffuse="1C3B82F6">common/umbdialog.png</texturenofocus>

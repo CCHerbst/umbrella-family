@@ -282,6 +282,36 @@ class PlaybackUI(unittest.TestCase):
             for direction in ('onleft', 'onright', 'onup', 'ondown'):
                 self.assertIn(button.findtext(direction), ids)
 
+    def test_timeline_markers_compute_clamped_merged_rects_and_apply_to_overlay(self):
+        tl = {
+            'skip': [(100.0, 200.0), (500.0, 501.0)],
+            'mute': [(120.0, 125.0), (300.0, 302.0), (303.0, 304.0)],  # 120-125 inside skip -> omitted; 300-304 merged!
+        }
+        markers = self.module.compute_timeline_markers(tl, 1000.0, 172, 800, 1576, 8)
+        skips = [m for m in markers if m[0] == 'skip']
+        mutes = [m for m in markers if m[0] == 'mute']
+        self.assertEqual(len(skips), 2)
+        self.assertEqual(len(mutes), 1)  # 120-125 hidden inside skip, 300-304 merged into 1 tick
+        for _, x, y, w, h in markers:
+            self.assertGreaterEqual(x, 172)
+            self.assertLessEqual(x + w, 172 + 1576)
+            self.assertEqual(y, 800)
+            self.assertEqual(h, 8)
+            self.assertGreaterEqual(w, 4)
+
+        # Applying markers onto PlaybackOverlay creates ControlImage controls and clears them cleanly
+        window = self.module.PlaybackOverlay()
+        window.getWidth = Mock(return_value=1920)
+        window.getHeight = Mock(return_value=1080)
+        window.addControls = Mock()
+        window.removeControls = Mock()
+        window.apply_timeline(tl, 1000.0, dimmed=False)
+        window.addControls.assert_called_once()
+        added = window.addControls.call_args.args[0]
+        self.assertEqual(len(added), 3)
+        window.clear_markers()
+        window.removeControls.assert_called_once_with(added)
+
 
 class StartupOrdering(unittest.TestCase):
     def setUp(self):

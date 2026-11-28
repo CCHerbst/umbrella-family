@@ -1077,6 +1077,7 @@ class PlaybackControls:
         self.pending_seek = None
         self.hint_shown = False
         self.last_state = None
+        self.last_markers = None
 
         rows = [dict(start=start, end=end, action=action)
                 for action, ranges in session.timeline.items() for start, end in ranges]
@@ -1087,6 +1088,7 @@ class PlaybackControls:
             self.window.close()
             self.window = None
         self.last_state = None
+        self.last_markers = None
 
     def close(self):
         self._close_window()
@@ -1121,6 +1123,7 @@ class PlaybackControls:
                     raise FilterError('Playback controls could not open')
                 self.window = None
                 self.last_state = None
+                self.last_markers = None
                 return
             show_requested = request == self.session.token if family_skin else opening
             if self.window is None and show_requested and (family_skin or now >= self.native_until):
@@ -1130,6 +1133,7 @@ class PlaybackControls:
                 self.window = create_controls(callback)
                 self.opened_at = now
                 self.last_state = None
+                self.last_markers = None
             if self.window:
                 if not self.window.ready and now - self.opened_at > 5:
                     raise FilterError('Playback controls did not open')
@@ -1149,6 +1153,16 @@ class PlaybackControls:
                     self.window.setProperty('family.playback.toggle', toggle)
                     self.window.setProperty('family.playback.status', status)
                     self.last_state = state
+                try:
+                    raw_dur = self.session.player.getTotalTime()
+                    dur_val = float(raw_dur) if isinstance(raw_dur, (int, float)) and raw_dur > 0 else 0.0
+                except Exception:
+                    dur_val = 0.0
+                if dur_val > 0 and hasattr(self.window, 'setTimeline'):
+                    marker_key = (id(timeline), int(dur_val), mode == 'off')
+                    if marker_key != self.last_markers:
+                        self.window.setTimeline(timeline, dur_val, dimmed=(mode == 'off'))
+                        self.last_markers = marker_key
         except Exception:
             # Controls are supplementary; filtering must keep running even if
             # the skin/UI is unavailable. Do not open a blocking error dialog.
@@ -1241,12 +1255,14 @@ class AuditController:
         self.can_mark = False
         self.alignment_status = ''
         self.last_banner = None
+        self.last_markers = None
 
     def tick(self, position, duration, now):
         self.model.tick(position, duration, now)
         if self.window is None:
             from resources.lib.modules.family_filter_audit_ui import create_overlay
             self.window = create_overlay(self.command)
+            self.last_markers = None
         if not self.window.ready:
             if now - self.model.started_at > 5:
                 raise FilterError('Parent audit overlay did not open')
@@ -1266,11 +1282,24 @@ class AuditController:
             self.window.setProperty('family.audit.text', text)
             self.window.setProperty('family.audit.active', 'true' if active else '')
             self.last_banner = banner
+        if isinstance(duration, (int, float)) and duration > 0 and hasattr(self.window, 'setTimeline'):
+            marker_key = (self.model.mode, int(duration))
+            if marker_key != self.last_markers:
+                if self.model.mode == 'all':
+                    audit_tl = {'skip': [], 'mute': []}
+                    for row in self.model.rows:
+                        act = 'mute' if (row.get('action') or row.get('original_action')) == 'mute' else 'skip'
+                        audit_tl[act].append((row['start'], row['end']))
+                else:
+                    audit_tl = self.model.timeline
+                self.window.setTimeline(audit_tl, float(duration), dimmed=False)
+                self.last_markers = marker_key
 
     def close(self):
         if self.window is not None:
             self.window.close()
             self.window = None
+        self.last_markers = None
 
 
 class AuditSession(Session):

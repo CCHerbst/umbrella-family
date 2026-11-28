@@ -11,12 +11,10 @@
         </control>
         <control type="group">
             <animation type="WindowOpen" reversible="false">
-                <effect type="fade" start="0" end="100" time="220"/>
-                <effect type="slide" start="0,36" end="0,0" time="220" tween="cubic" easing="out"/>
+                <effect type="fade" start="0" end="100" time="180"/>
             </animation>
             <animation type="WindowClose" reversible="false">
-                <effect type="fade" start="100" end="0" time="160"/>
-                <effect type="slide" start="0,0" end="0,24" time="160" tween="cubic" easing="in"/>
+                <effect type="fade" start="100" end="0" time="140"/>
             </animation>
             <!-- Soft drop shadow, subtle sapphire glass rim, and frosted midnight-navy surface. -->
             <control type="image">
@@ -68,16 +66,21 @@
                 <font>font13</font><textcolor>FFF8FAFC</textcolor><align>right</align><aligny>center</aligny>
                 <label>[B]$INFO[Player.Time][/B]  [COLOR FF94A3B8]/  $INFO[Player.Duration][/COLOR]</label>
             </control>
-            <!-- Interval status summary -->
+            <!-- Interval status summary and marker legend -->
             <control type="label">
-                <left>172</left><top>764</top><width>1576</width><height>30</height>
+                <left>172</left><top>764</top><width>1240</width><height>30</height>
                 <font>font13</font><textcolor>FFF8FAFC</textcolor><aligny>center</aligny><scroll>true</scroll>
                 <label>$INFO[Window().Property(family.playback.status)]</label>
+            </control>
+            <control type="label">
+                <left>1428</left><top>764</top><width>320</width><height>30</height>
+                <font>font12</font><textcolor>FFCBD5E1</textcolor><align>right</align><aligny>center</aligny>
+                <label>[COLOR FFF43F5E]■[/COLOR] Skip    [COLOR FFFBBF24]■[/COLOR] Mute</label>
             </control>
             <!-- Sleek playback progress track (empty left/right/overlay caps prevent Kodi 200px scaling artifacts) -->
             <control type="progress">
                 <visible>!String.IsEqual(Window().Property(family.playback.mode),off)</visible>
-                <left>172</left><top>802</top><width>1576</width><height>6</height>
+                <left>172</left><top>800</top><width>1576</width><height>8</height>
                 <info>Player.Progress</info>
                 <texturebg border="3" colordiffuse="26FFFFFF">common/umbprogresswhitesmall.png</texturebg>
                 <lefttexture />
@@ -87,7 +90,7 @@
             </control>
             <control type="progress">
                 <visible>String.IsEqual(Window().Property(family.playback.mode),off)</visible>
-                <left>172</left><top>802</top><width>1576</width><height>6</height>
+                <left>172</left><top>800</top><width>1576</width><height>8</height>
                 <info>Player.Progress</info>
                 <texturebg border="3" colordiffuse="26FFFFFF">common/umbprogresswhitesmall.png</texturebg>
                 <lefttexture />

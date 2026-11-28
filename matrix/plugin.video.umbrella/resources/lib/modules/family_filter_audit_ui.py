@@ -2,9 +2,12 @@
 """Explicitly unfiltered parent review overlay; never changes mute/subtitle state."""
 import xbmcgui
 from resources.lib.modules import control
+from resources.lib.modules.family_filter_playback_ui import _TimelineMarkersMixin
 
 
-class AuditOverlay(xbmcgui.WindowXMLDialog):
+class AuditOverlay(_TimelineMarkersMixin, xbmcgui.WindowXMLDialog):
+    TRACK_RECT = (128, 890, 1664, 8)
+
     def onInit(self):
         self.window_id = xbmcgui.getCurrentWindowDialogId()
         self.ready = True

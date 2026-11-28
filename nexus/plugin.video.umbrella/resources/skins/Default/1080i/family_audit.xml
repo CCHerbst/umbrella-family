@@ -161,16 +161,21 @@
             <texture border="16" colordiffuse="F00D1520">common/umbdialog.png</texture>
         </control>
         <control type="label">
-            <left>128</left><top>858</top><width>1664</width><height>26</height>
+            <left>128</left><top>856</top><width>1320</width><height>26</height>
             <font>font12</font><textcolor>FFCBD5E1</textcolor><aligny>center</aligny>
             <label>[COLOR FFF5C469][B]PARENT REVIEW[/B][/COLOR]  ·  Select a control  ·  Back stops playback</label>
         </control>
+        <control type="label">
+            <left>1468</left><top>856</top><width>324</width><height>26</height>
+            <font>font12</font><textcolor>FFCBD5E1</textcolor><align>right</align><aligny>center</aligny>
+            <label>[COLOR FFF43F5E]■[/COLOR] Skip    [COLOR FFFBBF24]■[/COLOR] Mute</label>
+        </control>
         <control type="progress">
-            <left>128</left><top>892</top><width>1664</width><height>4</height>
+            <left>128</left><top>890</top><width>1664</width><height>8</height>
             <info>Player.Progress</info>
-            <texturebg border="2" colordiffuse="26FFFFFF">common/umbprogresswhitesmall.png</texturebg>
+            <texturebg border="3" colordiffuse="26FFFFFF">common/umbprogresswhitesmall.png</texturebg>
             <lefttexture />
-            <midtexture border="2" colordiffuse="FFF5C469">common/umbprogresswhitesmall.png</midtexture>
+            <midtexture border="3" colordiffuse="FFF5C469">common/umbprogresswhitesmall.png</midtexture>
             <righttexture />
             <overlaytexture />
         </control>

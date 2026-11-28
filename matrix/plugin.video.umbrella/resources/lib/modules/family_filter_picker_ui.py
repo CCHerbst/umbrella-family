@@ -289,9 +289,21 @@ def choose_cleancut_version(title, items, control):
                     self._closed = False
                     self._preview_index = -1
                     self._item_data = [build_picker_item_data(entry) for entry in self.items]
+                    single = len(self.items) == 1
                     self.setProperty('family.picker.heading', 'CleanCut  ·  ' + str(self.title))
-                    self.setProperty('family.picker.subtitle',
-                                     '%d versions saved  ·  Up/Down to inspect  ·  OK to select' % len(self.items))
+                    self.setProperty(
+                        'family.picker.subtitle',
+                        '1 version saved  ·  Review details  ·  Press OK to watch'
+                        if single else
+                        '%d versions saved  ·  Up/Down to inspect  ·  OK to select' % len(self.items))
+                    self.setProperty('family.picker.watch_label',
+                                     'Watch with this version' if single else 'Watch selected version')
+                    self.setProperty('family.picker.compare_label',
+                                     'Full scene list' if single else 'Compare all versions')
+                    self.setProperty('family.picker.footer_hint',
+                                     'Press OK to watch  ·  Right arrow for Full scene list'
+                                     if single else
+                                     'Press OK on a version to watch  ·  Right arrow for Compare')
                     list_ctrl = self.getControl(200)
                     list_ctrl.reset()
                     list_items = []
@@ -350,7 +362,9 @@ def choose_cleancut_version(title, items, control):
         except Exception:
             pass  # Fall through cleanly to native Kodi select dialog if skin XML fails.
 
-    # Fallback: enhanced native select dialog with built-in "Compare all versions" option
+    # Fallback: native select dialog (auto-picks single version for headless callers/tests)
+    if len(items) == 1:
+        return items[0]
     while True:
         labels = [format_fallback_label(item) for item in items]
         labels.append('Compare all versions (view included categories & scenes)')
