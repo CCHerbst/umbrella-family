@@ -201,7 +201,7 @@
     .btn:hover { background: var(--surface-3); }
     .btn:disabled { opacity: 0.48; cursor: not-allowed; }
     .btn-primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
     .btn-sky { background: var(--sky-soft); border-color: var(--sky); color: var(--sky); }
     .btn-amber { background: var(--amber-soft); border-color: var(--amber); color: var(--amber); }
     .btn-violet { background: var(--violet-soft); border-color: var(--violet); color: var(--violet); }
@@ -776,9 +776,9 @@
         </details>
 
         <div class="toolbar" style="margin-top:14px;">
-          <button class="btn btn-primary" id="g-generate-btn" type="button">Generate Content Guide</button>
+          <button class="btn btn-primary" id="g-generate-btn" type="button" disabled title="Resolve a title first">Generate Content Guide</button>
           <button class="btn btn-danger hidden" id="g-cancel-btn" type="button">Cancel Job</button>
-          <span id="g-job-status-text" style="font-size:12.5px;color:var(--muted);"></span>
+          <span id="g-job-status-text" style="font-size:12.5px;color:var(--muted);">Resolve a title first to enable generation</span>
         </div>
 
         <div class="job-progress-wrap hidden" id="g-progress-wrap">
@@ -2339,10 +2339,42 @@
     });
 
     // Title Resolver (TMDB + IMDb)
+    let titleResolved = false;
+    let resolvedTitleSummary = '';
+
+    function setTitleResolved(resolved, summary = '') {
+      titleResolved = Boolean(resolved);
+      resolvedTitleSummary = titleResolved ? summary : '';
+      const genBtn = $('g-generate-btn');
+      if (genBtn && !activeJobId) {
+        genBtn.disabled = !titleResolved;
+        genBtn.title = titleResolved ? '' : 'Resolve a title first';
+      }
+      const st = $('g-job-status-text');
+      if (st && !activeJobId) {
+        st.textContent = titleResolved
+          ? (resolvedTitleSummary ? `Ready: ${resolvedTitleSummary}` : 'Title resolved — ready to generate')
+          : 'Resolve a title first to enable generation';
+      }
+    }
+
+    ['g-title', 'g-year', 'g-imdb', 'g-type', 'g-season', 'g-episode'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      const evt = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(evt, () => {
+        if (titleResolved) setTitleResolved(false);
+      });
+    });
+    $('g-title')?.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); resolveGuideTitle(); }
+    });
+
     async function resolveGuideTitle() {
       const q = $('g-title').value.trim();
       const imdb = $('g-imdb').value.trim();
       if (!q && !imdb) { toast('Enter a movie or series title first', true); return; }
+      setTitleResolved(false);
       const dd = $('g-imdb-dropdown');
       dd.innerHTML = '<div style="padding:10px 12px;color:var(--muted);font-size:12.5px;">Resolving title…</div>';
       dd.classList.add('open');
@@ -2355,6 +2387,7 @@
         }
         const res = await api('/api/resolve-title?' + params.toString());
         if (res.status === 'ambiguous' && res.candidates?.length) {
+          setTitleResolved(false);
           dd.innerHTML = res.candidates.map(c => `
             <button type="button" class="imdb-item" data-title="${esc(c.title)}" data-year="${esc(c.releaseYear || '')}" data-imdb="${esc(c.imdb || '')}">
               <span><strong>${esc(c.title)}</strong> ${c.releaseYear ? `(${esc(c.releaseYear)})` : ''}</span>
@@ -2385,11 +2418,15 @@
           dd.classList.remove('open');
           const cutsFound = (res.detectedEditions || []).filter(d => d.detected && d.label !== 'Theatrical').map(d => d.label);
           const cutNote = cutsFound.length ? ` · Available cuts: ${cutsFound.slice(0, 3).join(', ')}` : '';
+          const summary = `${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${m.imdb ? ' · ' + m.imdb : ''}`;
+          setTitleResolved(true, summary);
           toast(`Resolved: ${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${m.runtimeSeconds ? ' · ' + Math.round(m.runtimeSeconds / 60) + ' min' : ''}${cutNote}`);
         } else {
+          setTitleResolved(false);
           dd.classList.remove('open');
+          toast('No matching title found — check the title or IMDb ID', true);
         }
-      } catch (e) { dd.classList.remove('open'); toast(e.message, true); }
+      } catch (e) { setTitleResolved(false); dd.classList.remove('open'); toast(e.message, true); }
     }
     $('g-resolve-btn').addEventListener('click', resolveGuideTitle);
     document.addEventListener('click', e => { if (!e.target.closest('.imdb-wrap')) { $('g-imdb-dropdown').classList.remove('open'); $('imdb-dropdown').classList.remove('open'); } });
@@ -2456,6 +2493,10 @@
     }
 
     async function startGeneration(forceRefresh = false, overrideMedia = null) {
+      if (!overrideMedia && !titleResolved) {
+        toast('Please resolve a title first', true);
+        return;
+      }
       $('g-ambiguous-box').classList.add('hidden');
       $('g-error-box').classList.add('hidden');
       const assets = [];
@@ -2529,7 +2570,8 @@
       stopElapsedClock();
       activeJobId = null;
       const genBtn = $('g-generate-btn');
-      genBtn.disabled = false;
+      genBtn.disabled = !titleResolved;
+      genBtn.title = titleResolved ? '' : 'Resolve a title first';
       genBtn.textContent = 'Generate Content Guide';
       const refBtn = $('gd-refresh-btn');
       if (refBtn) { refBtn.disabled = false; refBtn.textContent = 'Regenerate'; }
@@ -2599,6 +2641,12 @@
     $('g-new-btn').addEventListener('click', () => {
       currentGuide = null;
       $('guide-detail-card').classList.add('hidden');
+      $('g-title').value = '';
+      $('g-year').value = '';
+      $('g-imdb').value = '';
+      $('g-runtime').value = '';
+      $('g-eptitle').value = '';
+      setTitleResolved(false);
       $('g-title').focus();
       renderGuideSidebar();
     });
