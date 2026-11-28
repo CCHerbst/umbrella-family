@@ -1,9 +1,20 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CleanCut Studio · AI Content Guides &amp; Filters</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('uf_theme') || 'light';
+        var eff = saved === 'system'
+          ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          : saved;
+        document.documentElement.setAttribute('data-theme', eff === 'dark' ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
   <link rel="icon" href="/favicon.ico?v=3" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=3">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
@@ -1311,7 +1322,7 @@
         btn.classList.toggle('active', btn.dataset.themeOpt === choice);
       });
     }
-    let themeChoice = localStorage.getItem('uf_theme') || 'system';
+    let themeChoice = localStorage.getItem('uf_theme') || 'light';
     applyTheme(themeChoice);
     mqLight.addEventListener('change', () => { if (themeChoice === 'system') applyTheme('system'); });
     document.querySelectorAll('[data-theme-opt]').forEach(btn => {
