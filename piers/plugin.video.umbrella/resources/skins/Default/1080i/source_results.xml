@@ -176,14 +176,50 @@
 			<!-- </control> -->
 
 <!-- Sources List -->
+            <control type="group">
+                <description>Family filter availability (title/episode level, not stream compatibility)</description>
+                <visible>!String.IsEmpty(Window().Property(umbrella.cleanstream.status))</visible>
+                <control type="image">
+                    <left>35</left>
+                    <top>143</top>
+                    <width>1302</width>
+                    <height>42</height>
+                    <texture border="16" colordiffuse="24FFFFFF">common/umbdialog.png</texture>
+                </control>
+                <control type="image">
+                    <left>36</left>
+                    <top>144</top>
+                    <width>1300</width>
+                    <height>40</height>
+                    <texture border="16" colordiffuse="D60D1520">common/umbdialog.png</texture>
+                </control>
+                <control type="image">
+                    <left>50</left>
+                    <top>153</top>
+                    <width>4</width>
+                    <height>22</height>
+                    <texture colordiffuse="FF5EEAD4">common/umbwhite.png</texture>
+                </control>
+                <control type="label">
+                    <left>68</left>
+                    <top>144</top>
+                    <width>1252</width>
+                    <height>40</height>
+                    <font>font12</font>
+                    <textcolor>FFE2E8F0</textcolor>
+                    <aligny>center</aligny>
+                    <label>$INFO[Window().Property(umbrella.cleanstream.status)]</label>
+                    <scroll>true</scroll>
+                </control>
+            </control>
 			<control type="list" id="2000">
 				<pagecontrol>5060</pagecontrol>
 				<description>Source Select List</description>
 				<viewtype>list</viewtype>
 				<left>0</left>
-				<top>150</top>
+				<top>190</top>
 				<width>1350</width>
-				<height>800</height>
+				<height>760</height>
 				<onright>5060</onright>
 				<onleft>2000</onleft>
 				<onup>2000</onup>

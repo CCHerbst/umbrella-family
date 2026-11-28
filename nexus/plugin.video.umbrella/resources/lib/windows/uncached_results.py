@@ -18,6 +18,8 @@ class UncachedResultsXML(BaseDialog):
 		self.uncached = kwargs.get('uncached')
 		self.total_results = str(len(self.uncached))
 		self.meta = kwargs.get('meta')
+		from resources.lib.modules.family_filter_status import SourceStatus
+		self.family_status = SourceStatus(self, self.meta)
 		self.defaultbg = addonFanart()
 		self.colors = getProviderColors()
 		self.useProviderColors = True if self.colors['useproviders'] == True else False
@@ -41,11 +43,15 @@ class UncachedResultsXML(BaseDialog):
 		win = self.getControl(self.window_id)
 		win.addItems(self.item_list)
 		self.setFocusId(self.window_id)
+		self.family_status.start()
 
 	def run(self):
-		self.doModal()
-		self.clearProperties()
-		return self.selected
+		try:
+			self.doModal()
+			return self.selected
+		finally:
+			self.family_status.close()
+			self.clearProperties()
 
 	def onAction(self, action):
 		try:
@@ -79,6 +85,8 @@ class UncachedResultsXML(BaseDialog):
 				chosen_source = self.item_list[self.get_position(self.window_id)]
 				source_dict = chosen_source.getProperty('umbrella.source_dict')
 				cm_list = [('[B]Additional Link Info[/B]', 'sourceInfo')]
+				if self.family_status.enabled:
+					cm_list += [('[B]Family filter availability / VideoSkip details[/B]', 'familyFilters')]
 
 				source = chosen_source.getProperty('umbrella.source')
 				if 'UNCACHED' in source:
@@ -90,6 +98,9 @@ class UncachedResultsXML(BaseDialog):
 				chosen_cm_item = dialog.contextmenu([i[0] for i in cm_list])
 				if chosen_cm_item == -1: return
 				cm_action = cm_list[chosen_cm_item][1]
+				if cm_action == 'familyFilters':
+					self.family_status.inspect()
+					return
 
 				if cm_action == 'sourceInfo':
 					self.execute_code('RunPlugin(plugin://plugin.video.umbrella/?action=sourceInfo&source=%s)' % quote_plus(source_dict))

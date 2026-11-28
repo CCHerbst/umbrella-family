@@ -18,6 +18,8 @@ class SourceResultsXML(BaseDialog):
 		self.uncached = kwargs.get('uncached')
 		self.total_results = str(len(self.results))
 		self.meta = kwargs.get('meta')
+		from resources.lib.modules.family_filter_status import SourceStatus
+		self.family_status = SourceStatus(self, self.meta)
 		self.defaultbg = addonFanart()
 		self.dnlds_enabled = True if getSetting('downloads') == 'true' and (getSetting('movie.download.path') != '' or getSetting('tv.download.path') != '') else False
 		self.colors = getProviderColors()
@@ -43,11 +45,15 @@ class SourceResultsXML(BaseDialog):
 		win = self.getControl(self.window_id)
 		win.addItems(self.item_list)
 		self.setFocusId(self.window_id)
+		self.family_status.start()
 
 	def run(self):
-		self.doModal()
-		self.clearProperties()
-		return self.selected
+		try:
+			self.doModal()
+			return self.selected
+		finally:
+			self.family_status.close()
+			self.clearProperties()
 
 	def onAction(self, action):
 		try:
@@ -104,6 +110,8 @@ class SourceResultsXML(BaseDialog):
 				chosen_source = self.item_list[self.get_position(self.window_id)]
 				source_dict = chosen_source.getProperty('umbrella.source_dict')
 				cm_list = [('[B]Additional Link Info[/B]', 'sourceInfo')]
+				if self.family_status.enabled:
+					cm_list += [('[B]Family filter availability / VideoSkip details[/B]', 'familyFilters')]
 				from resources.lib.modules import source_preferences
 				preference_item = jsloads(source_dict)[0]
 				if source_preferences.scope(self.meta):
@@ -134,6 +142,9 @@ class SourceResultsXML(BaseDialog):
 				chosen_cm_item = dialog.contextmenu([i[0] for i in cm_list])
 				if chosen_cm_item == -1: return
 				cm_action = cm_list[chosen_cm_item][1]
+				if cm_action == 'familyFilters':
+					self.family_status.inspect()
+					return
 				if cm_action in ('preferPack', 'clearPack'):
 					if cm_action == 'preferPack': source_preferences.save(self.meta, preference_item)
 					else: source_preferences.clear(self.meta)

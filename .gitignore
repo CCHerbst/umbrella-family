@@ -8,3 +8,5 @@ UmbrellaCopyFromAddonFolder.log
 Umbrella_RoboCopyFromKodiL.bat
 settings.json
 *.bat
+__pycache__/
+*.py[cod]

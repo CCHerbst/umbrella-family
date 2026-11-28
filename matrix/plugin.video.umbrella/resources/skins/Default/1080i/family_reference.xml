@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<window type="dialog">
+    <defaultcontrol always="true">100</defaultcontrol>
+    <controls>
+        <!-- Dimmed modal backdrop -->
+        <control type="image">
+            <left>0</left><top>0</top><width>1920</width><height>1080</height>
+            <texture colordiffuse="D9060A10">common/umbwhite.png</texture>
+            <animation effect="fade" start="0" end="100" time="180">WindowOpen</animation>
+            <animation effect="fade" start="100" end="0" time="140">WindowClose</animation>
+        </control>
+        <control type="group">
+            <animation type="WindowOpen" reversible="false">
+                <effect type="fade" start="0" end="100" time="220"/>
+                <effect type="zoom" start="96" end="100" center="960,540" time="220" tween="cubic" easing="out"/>
+            </animation>
+            <animation type="WindowClose" reversible="false">
+                <effect type="fade" start="100" end="0" time="150"/>
+            </animation>
+            <!-- Drop shadow, luminous glass rim, and frosted obsidian card -->
+            <control type="image">
+                <left>92</left><top>58</top><width>1736</width><height>964</height>
+                <texture border="24" colordiffuse="CC000000">common/shadow-24.png</texture>
+            </control>
+            <control type="image">
+                <left>119</left><top>83</top><width>1682</width><height>914</height>
+                <texture border="16" colordiffuse="2BFFFFFF">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <left>120</left><top>84</top><width>1680</width><height>912</height>
+                <texture border="16" colordiffuse="F50D1520">common/umbdialog.png</texture>
+            </control>
+            <!-- Header -->
+            <control type="image">
+                <left>160</left><top>122</top><width>4</width><height>36</height>
+                <texture border="0" colordiffuse="FF5EEAD4">common/umbwhite.png</texture>
+            </control>
+            <control type="label">
+                <left>182</left><top>116</top><width>1578</width><height>48</height>
+                <font>font13</font><textcolor>FFF1F5F9</textcolor><aligny>center</aligny><scroll>true</scroll>
+                <label>[B]$INFO[Window().Property(family.reference.heading)][/B]</label>
+            </control>
+            <control type="image">
+                <left>160</left><top>180</top><width>1600</width><height>1</height>
+                <texture border="0" colordiffuse="1EFFFFFF">common/umbwhite.png</texture>
+            </control>
+            <!-- Left image frame -->
+            <control type="image">
+                <left>159</left><top>207</top><width>962</width><height>626</height>
+                <texture border="16" colordiffuse="20FFFFFF">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <left>160</left><top>208</top><width>960</width><height>624</height>
+                <texture border="16" colordiffuse="FF060A10">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <left>176</left><top>224</top><width>928</width><height>592</height>
+                <aspectratio>keep</aspectratio>
+                <texture>$INFO[Window().Property(family.reference.image)]</texture>
+            </control>
+            <!-- Right guidance panel -->
+            <control type="image">
+                <left>1148</left><top>208</top><width>612</width><height>624</height>
+                <texture border="16" colordiffuse="10FFFFFF">common/umbdialog.png</texture>
+            </control>
+            <control type="textbox">
+                <left>1180</left><top>236</top><width>548</width><height>568</height>
+                <font>font13</font><textcolor>FFE2E8F0</textcolor>
+                <autoscroll delay="4000" time="1500" repeat="10000">true</autoscroll>
+                <label>$INFO[Window().Property(family.reference.text)]</label>
+            </control>
+            <!-- Footer divider and actions -->
+            <control type="image">
+                <left>160</left><top>856</top><width>1600</width><height>1</height>
+                <texture border="0" colordiffuse="1EFFFFFF">common/umbwhite.png</texture>
+            </control>
+            <control type="label">
+                <left>160</left><top>890</top><width>950</width><height>44</height>
+                <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
+                <label>Adult timing setup  ·  Press Back to dismiss without saving</label>
+            </control>
+            <control type="button" id="100">
+                <left>1148</left><top>882</top><width>360</width><height>58</height>
+                <font>font13</font><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFF1F5F9</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="245EEAD4">common/umbdialog.png</texturenofocus>
+                <label>$INFO[Window().Property(family.reference.confirm)]</label>
+                <onleft>101</onleft><onright>101</onright><onup>100</onup><ondown>100</ondown>
+            </control>
+            <control type="button" id="101">
+                <left>1528</left><top>882</top><width>232</width><height>58</height>
+                <font>font13</font><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFFCA5A5</textcolor><focusedcolor>FF180B0B</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF87171">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="14FFFFFF">common/umbdialog.png</texturenofocus>
+                <label>$INFO[Window().Property(family.reference.cancel)]</label>
+                <onleft>100</onleft><onright>100</onright><onup>101</onup><ondown>101</ondown>
+            </control>
+        </control>
+    </controls>
+</window>

@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Umbrella Family for Kodi 21. Install the beta update repository for optional scene skipping, subtitle word silencing, and parent-led review tools.">
+  <meta name="theme-color" content="#0b121b">
+  <title>Umbrella Family · Kodi 21 Beta Downloads</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d14;
+      --bg-glow: rgba(94, 234, 212, 0.09);
+      --bg-glow-2: rgba(245, 196, 105, 0.06);
+      --surface: rgba(15, 23, 35, 0.86);
+      --surface-solid: #0f1723;
+      --surface-2: rgba(255, 255, 255, 0.035);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ink: #f1f5f9;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --teal: #5eead4;
+      --teal-ink: #07131a;
+      --teal-soft: rgba(94, 234, 212, 0.12);
+      --amber: #f5c469;
+      --amber-soft: rgba(245, 196, 105, 0.10);
+      --amber-border: rgba(245, 196, 105, 0.32);
+      --radius: 16px;
+      --radius-sm: 10px;
+      --shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --bg: #f4f7f8;
+        --bg-glow: rgba(15, 118, 110, 0.08);
+        --bg-glow-2: rgba(180, 118, 22, 0.05);
+        --surface: rgba(255, 255, 255, 0.92);
+        --surface-solid: #ffffff;
+        --surface-2: #eef4f4;
+        --border: #d8e3e6;
+        --border-strong: #b9cdd2;
+        --ink: #0f1f2b;
+        --muted: #4b606e;
+        --dim: #647b89;
+        --teal: #0f766e;
+        --teal-ink: #ffffff;
+        --teal-soft: rgba(15, 118, 110, 0.10);
+        --amber: #a16207;
+        --amber-soft: #fff8e6;
+        --amber-border: rgba(180, 118, 22, 0.35);
+        --shadow: 0 12px 32px rgba(15, 31, 43, 0.07);
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(900px 480px at 14% -8%, var(--bg-glow), transparent 62%),
+        radial-gradient(760px 420px at 88% 4%, var(--bg-glow-2), transparent 60%),
+        var(--bg);
+      color: var(--ink);
+      font: 16px/1.65 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    main { max-width: 1020px; margin: 0 auto; padding: 36px 24px 64px; }
+    a { color: var(--teal); text-underline-offset: 3px; overflow-wrap: anywhere; }
+    a:hover { opacity: 0.88; }
+    a:focus-visible, button:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 750;
+      letter-spacing: -0.03em;
+      font-size: 20px;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--teal), #2dd4bf);
+      color: var(--teal-ink);
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      flex-shrink: 0;
+    }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 13px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--teal);
+      background: var(--teal-soft);
+      border: 1px solid color-mix(in srgb, var(--teal) 28%, transparent);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+    .hero { padding: 56px 0 36px; }
+    .eyebrow {
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--teal);
+      margin-bottom: 14px;
+    }
+    h1 {
+      font-size: clamp(36px, 6vw, 58px);
+      line-height: 1.08;
+      letter-spacing: -0.04em;
+      max-width: 780px;
+      margin: 0 0 20px;
+    }
+    h2 { font-size: 22px; letter-spacing: -0.025em; margin: 0 0 14px; }
+    h3 { font-size: 16px; letter-spacing: -0.015em; margin: 0 0 6px; }
+    p { margin: 0 0 14px; max-width: 74ch; }
+    p:last-child { margin-bottom: 0; }
+    .intro { font-size: 19px; line-height: 1.58; color: var(--muted); max-width: 64ch; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 28px 0 16px; }
+    .button {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--teal);
+      color: var(--teal-ink);
+      border-radius: 12px;
+      padding: 13px 22px;
+      font-weight: 700;
+      font-size: 15px;
+      text-decoration: none;
+      transition: transform 140ms ease, filter 140ms ease;
+    }
+    .button:hover { opacity: 1; filter: brightness(1.06); transform: translateY(-1px); }
+    .button-ghost {
+      display: inline-flex;
+      align-items: center;
+      padding: 12px 18px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 15px;
+      text-decoration: none;
+    }
+    .button-ghost:hover { border-color: var(--teal); color: var(--teal); opacity: 1; }
+    .meta-line { font-size: 13.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    .notice {
+      background: var(--amber-soft);
+      border: 1px solid var(--amber-border);
+      border-left: 4px solid var(--amber);
+      border-radius: var(--radius-sm);
+      padding: 18px 22px;
+      margin: 12px 0 30px;
+    }
+    .notice strong { color: var(--amber); }
+    .notice p { color: var(--ink); font-size: 14.5px; margin-top: 6px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      margin: 22px 0;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(12px);
+    }
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+      margin: 22px 0;
+    }
+    .feature {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--teal);
+      background: var(--teal-soft);
+      padding: 3px 9px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .badge-amber { color: var(--amber); background: var(--amber-soft); }
+    .feature p { font-size: 14.5px; color: var(--muted); }
+    .steps { list-style: none; padding: 0; margin: 18px 0 0; counter-reset: step; }
+    .steps li {
+      position: relative;
+      padding: 0 0 18px 44px;
+      counter-increment: step;
+    }
+    .steps li:last-child { padding-bottom: 0; }
+    .steps li::before {
+      content: counter(step);
+      position: absolute;
+      left: 0;
+      top: 1px;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--teal-soft);
+      border: 1px solid color-mix(in srgb, var(--teal) 35%, transparent);
+      color: var(--teal);
+      font-size: 13px;
+      font-weight: 750;
+      display: grid;
+      place-items: center;
+    }
+    .url-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      margin: 10px 0 4px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+    }
+    .url-box code { font: 500 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); overflow-wrap: anywhere; }
+    .copy-btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-solid);
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font: 600 13px/1.2 inherit;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--teal); color: var(--teal); }
+    details {
+      margin-top: 18px;
+      padding: 14px 16px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+    summary { cursor: pointer; font-weight: 650; font-size: 14.5px; }
+    details p { margin-top: 10px; font-size: 14px; color: var(--muted); }
+    .downloads { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
+    .downloads li {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 14.5px;
+    }
+    .downloads span { color: var(--muted); font-size: 13px; }
+    .small { font-size: 13.5px; color: var(--muted); }
+    footer {
+      margin-top: 40px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--dim);
+      line-height: 1.6;
+    }
+    @media (max-width: 720px) {
+      main { padding: 24px 16px 48px; }
+      .hero { padding: 36px 0 24px; }
+      .bento { grid-template-columns: 1fr; }
+      .card, .feature { padding: 22px 18px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true">UF</span>Umbrella Family</a>
+      <div class="pill-row">
+        <span class="tag"><span class="dot" aria-hidden="true"></span>Kodi 21 Omega · Beta {{BETA}}</span>
+      </div>
+    </header>
+
+    <section class="hero" id="top">
+      <div class="eyebrow">Review first · Watch together</div>
+      <h1>A more considered family movie night.</h1>
+      <p class="intro">Optional scene skipping, subtitle-based word silencing, and parent-led review tools for Kodi 21. Install the update repository once to receive future published releases through Kodi.</p>
+      <div class="cta-row">
+        <a class="button" href="{{INSTALLER}}">Download repository installer</a>
+        <a class="button-ghost" href="#install">One-time Kodi setup</a>
+      </div>
+      <div class="meta-line">
+        <span>Version <strong>{{VERSION}}</strong></span>
+        <span>·</span>
+        <span>Separate profile (<code>{{ADDON_ID}}</code>)</span>
+        <span>·</span>
+        <span>Free &amp; GPLv3</span>
+      </div>
+    </section>
+
+    <aside class="notice" aria-label="Beta warning">
+      <strong>Experimental beta — adult review required before family viewing.</strong>
+      <p>Filter coverage, release editions, timestamps, seeking accuracy, and subtitle completeness vary by source and device. This add-on is not a guaranteed child-safety control. Always review selected ranges and test timing without children watching. Parent Audit intentionally plays unfiltered video and audio.</p>
+    </aside>
+
+    <div class="bento" aria-label="Key capabilities">
+      <article class="feature">
+        <span class="badge">In-Player Controls · Beta {{BETA}}</span>
+        <h3>Refreshed frosted-glass dock &amp; live switching</h3>
+        <p>Open playback controls (Select/OK, or the umbrella icon beside Info in the optional <strong>Estuary Family</strong> skin) for play/pause, seek, next interval, reviewed details, and guarded transitions between filtered playback, unfiltered playback, and Parent Audit—all without restarting the stream.</p>
+      </article>
+      <article class="feature">
+        <span class="badge">Optional Skin</span>
+        <h3>Estuary Family playback icon</h3>
+        <p>Install <strong>Estuary Family</strong> from the repository's <strong>Look and feel → Skin</strong> section, then select it in Kodi's Interface settings. It keeps original Estuary intact while adding a dedicated Family Filters icon right beside the info button during reviewed playback.</p>
+      </article>
+      <article class="feature">
+        <span class="badge badge-amber">Parent Audit</span>
+        <h3>Unfiltered review &amp; landmark timing</h3>
+        <p>Preview how your settings will skip or mute marked scenes, jump between markers, expand Timing tools to calibrate a release from a VideoSkip landmark (manually or via experimental frame matching), or switch directly into your reviewed filters.</p>
+      </article>
+      <article class="feature">
+        <span class="badge">Discovery &amp; Subtitles</span>
+        <h3>CleanStream, VideoSkip &amp; word silencing</h3>
+        <p>See cached movie and exact-episode availability above source lists, inspect VideoSkip editions before playing, edit your blocked-word list right from the filter menu, and silence matched SRT/WebVTT caption intervals (local import or optional OpenSubtitles search).</p>
+      </article>
+    </div>
+
+    <section class="card" id="install">
+      <h2>One-time setup in Kodi</h2>
+      <p class="small">Install the repository once so future published beta updates arrive automatically through Kodi.</p>
+      <ol class="steps">
+        <li>Enable <strong>Settings → System → Add-ons → Unknown sources</strong>, if needed.</li>
+        <li>Open <strong>Settings → File manager → Add source</strong>, name it <strong>Umbrella Family</strong>, and enter:
+          <div class="url-box">
+            <code id="repo-url">{{BASE_URL}}/</code>
+            <button class="copy-btn" type="button" id="copy-url">Copy URL</button>
+          </div>
+        </li>
+        <li>Go to <strong>Add-ons → Install from zip file → Umbrella Family</strong> and select <a href="{{INSTALLER}}">{{INSTALLER}}</a>.</li>
+        <li>Choose <strong>Install from repository → Umbrella Family Repository (Beta) → Video add-ons → Umbrella Family → Install</strong>.</li>
+        <li>Keep <strong>Auto-update</strong> enabled on the add-on information page and allow automatic updates in Kodi's settings.</li>
+      </ol>
+      <details>
+        <summary>Fire TV tip: if selecting a network ZIP closes Kodi</summary>
+        <p>Copy <code>{{INSTALLER}}</code> to Kodi local storage in File manager first, then install the local copy. <a href="https://github.com/CCHerbst/umbrella-family-repo#fire-tv-if-selecting-a-network-zip-closes-kodi">Read the full step-by-step workaround →</a></p>
+      </details>
+    </section>
+
+    <div class="bento">
+      <section class="feature">
+        <h2>Upgrading from an older beta?</h2>
+        <p>Umbrella Family installs under its own identity (<code>{{ADDON_ID}}</code>) alongside original Umbrella. Export preferences in the older beta's Tools menu, import them here, restart Kodi, and disable the old beta.</p>
+        <p style="margin-top: 10px;"><a href="https://github.com/CCHerbst/umbrella-family-repo#moving-from-the-earlier-manual-betas">Migration instructions →</a></p>
+      </section>
+      <section class="feature">
+        <h2>Start with an adult review</h2>
+        <p>Family Filters is <strong>off by default</strong>. Enable it under <strong>Settings → Playback → Family Filters (beta)</strong>, confirm your category thresholds and word list, and test timing in Parent Audit without children present.</p>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Downloads &amp; verification</h2>
+      <p class="small">This site distributes installable Kodi ZIPs, update metadata, and the matching GPLv3 source archive.</p>
+      <ul class="downloads">
+        <li><a href="{{INSTALLER}}"><strong>{{INSTALLER}}</strong></a><span>Repository installer (recommended)</span></li>
+        <li><a href="omega/{{ADDON_ID}}/{{ADDON_ID}}-{{VERSION}}.zip">{{ADDON_ID}}-{{VERSION}}.zip</a><span>Kodi 21 add-on ZIP (manual fallback)</span></li>
+        <li><a href="SHA256SUMS">SHA256SUMS</a><span>SHA-256 checksums for verification</span></li>
+        <li><a href="source/umbrella-family-{{VERSION}}-source.zip">umbrella-family-{{VERSION}}-source.zip</a><span>Corresponding GPLv3 source archive</span></li>
+        <li><a href="LICENSE.txt">LICENSE.txt</a> · <a href="https://github.com/CCHerbst/umbrella-family-repo">README &amp; issue tracker</a><span>Project documentation</span></li>
+      </ul>
+    </section>
+
+    <footer>
+      Independent modified distribution of Umbrella. Not affiliated with Kodi, Amazon, the original Umbrella maintainers, or third-party filter providers. Original copyright and GPLv3 license notices are retained. No movies or television shows are hosted here. Use only content you are authorized to access.
+    </footer>
+  </main>
+  <script>
+    (function () {
+      var btn = document.getElementById('copy-url');
+      var code = document.getElementById('repo-url');
+      if (!btn || !code || !navigator.clipboard) return;
+      btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(code.textContent.trim()).then(function () {
+          var prev = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(function () { btn.textContent = prev; }, 1800);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

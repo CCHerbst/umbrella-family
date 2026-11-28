@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<window type="dialog">
+    <defaultcontrol always="true">100</defaultcontrol>
+    <controls>
+        <!-- Subtle top and bottom cinema vignettes for clear legibility over bright frames. -->
+        <control type="image">
+            <left>0</left><top>0</top><width>1920</width><height>220</height>
+            <texture colordiffuse="66000000">common/umbdim-top.png</texture>
+        </control>
+        <control type="image">
+            <left>0</left><top>760</top><width>1920</width><height>320</height>
+            <texture flipy="true" colordiffuse="77000000">common/umbdim-top.png</texture>
+        </control>
+        <!-- Audit identity is persistent, including when timing tools are closed. -->
+        <control type="image">
+            <left>72</left><top>12</top><width>1776</width><height>110</height>
+            <texture border="24" colordiffuse="99000000">common/shadow-24.png</texture>
+        </control>
+        <control type="image">
+            <left>95</left><top>31</top><width>1730</width><height>72</height>
+            <texture border="16" colordiffuse="42F5C469">common/umbdialog.png</texture>
+        </control>
+        <control type="image">
+            <left>96</left><top>32</top><width>1728</width><height>70</height>
+            <texture border="16" colordiffuse="F00D1520">common/umbdialog.png</texture>
+        </control>
+        <control type="image">
+            <left>112</left><top>46</top><width>4</width><height>42</height>
+            <texture border="0" colordiffuse="FFF5C469">common/umbwhite.png</texture>
+        </control>
+        <control type="label">
+            <left>134</left><top>44</top><width>1360</width><height>46</height>
+            <font>font13</font><textcolor>FFF5C469</textcolor><aligny>center</aligny><scroll>true</scroll>
+            <label>[B]$INFO[Window().Property(family.audit.heading)][/B]</label>
+        </control>
+        <control type="label">
+            <left>1510</left><top>44</top><width>282</width><height>46</height>
+            <font>font12</font><textcolor>FFCBD5E1</textcolor><align>right</align><aligny>center</aligny>
+            <label>$INFO[Player.Time] / $INFO[Player.Duration]</label>
+        </control>
+        <!-- Active marker prediction banner -->
+        <control type="group">
+            <visible>!String.IsEmpty(Window().Property(family.audit.active))</visible>
+            <animation effect="fade" time="180">VisibleChange</animation>
+            <control type="image">
+                <left>72</left><top>96</top><width>1776</width><height>192</height>
+                <texture border="24" colordiffuse="99000000">common/shadow-24.png</texture>
+            </control>
+            <control type="image">
+                <left>95</left><top>113</top><width>1730</width><height>158</height>
+                <texture border="16" colordiffuse="28FFFFFF">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <left>96</left><top>114</top><width>1728</width><height>156</height>
+                <texture border="16" colordiffuse="EC0D1520">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <left>112</left><top>132</top><width>4</width><height>120</height>
+                <texture border="0" colordiffuse="FFF5C469">common/umbwhite.png</texture>
+            </control>
+            <control type="textbox">
+                <left>136</left><top>130</top><width>1656</width><height>124</height>
+                <font>font13</font><textcolor>FFF1F5F9</textcolor>
+                <label>$INFO[Window().Property(family.audit.text)]</label>
+            </control>
+        </control>
+        <!-- Reference setup is available on demand instead of covering the film. -->
+        <control type="group">
+            <visible>String.IsEqual(Window().Property(family.audit.timing_open),true)</visible>
+            <animation effect="fade" time="180">VisibleChange</animation>
+            <control type="image">
+                <left>72</left><top>688</top><width>1776</width><height>162</height>
+                <texture border="24" colordiffuse="99000000">common/shadow-24.png</texture>
+            </control>
+            <control type="image">
+                <left>95</left><top>707</top><width>1730</width><height>124</height>
+                <texture border="16" colordiffuse="38F5C469">common/umbdialog.png</texture>
+            </control>
+            <control type="image">
+                <left>96</left><top>708</top><width>1728</width><height>122</height>
+                <texture border="16" colordiffuse="F00D1520">common/umbdialog.png</texture>
+            </control>
+            <control type="label">
+                <left>128</left><top>722</top><width>1664</width><height>28</height>
+                <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
+                <visible>!String.IsEmpty(Window().Property(family.audit.can_mark)) | !String.IsEmpty(Window().Property(family.audit.can_align))</visible>
+                <label>[COLOR FFF5C469][B]TIMING TOOLS[/B][/COLOR]  ·  Original video plays unchanged  ·  Pause on landmark, then Mark reference</label>
+            </control>
+            <control type="label">
+                <left>128</left><top>722</top><width>1664</width><height>28</height>
+                <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
+                <visible>String.IsEmpty(Window().Property(family.audit.can_mark)) + String.IsEmpty(Window().Property(family.audit.can_align))</visible>
+                <label>[COLOR FFF5C469][B]TIMING TOOLS[/B][/COLOR]  ·  Unavailable for this filter (no VideoSkip reference landmark)</label>
+            </control>
+            <control type="button" id="107">
+                <left>128</left><top>762</top><width>264</width><height>52</height>
+                <font>font12</font><label>View reference</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="16FFFFFF">common/umbdialog.png</texturenofocus>
+                <enable>!String.IsEmpty(Window().Property(family.audit.can_mark))</enable>
+                <onleft>106</onleft><onright>108</onright><onup>104</onup><ondown>100</ondown>
+            </control>
+            <control type="button" id="108">
+                <left>408</left><top>762</top><width>264</width><height>52</height>
+                <font>font12</font><label>Go to reference</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="16FFFFFF">common/umbdialog.png</texturenofocus>
+                <enable>!String.IsEmpty(Window().Property(family.audit.can_mark))</enable>
+                <onleft>107</onleft><onright>109</onright><onup>113</onup><ondown>101</ondown>
+            </control>
+            <control type="button" id="109">
+                <left>688</left><top>762</top><width>264</width><height>52</height>
+                <font>font12</font><label>Seek -1s</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="16FFFFFF">common/umbdialog.png</texturenofocus>
+                <enable>!String.IsEmpty(Window().Property(family.audit.can_mark))</enable>
+                <onleft>108</onleft><onright>110</onright><onup>113</onup><ondown>101</ondown>
+            </control>
+            <control type="button" id="110">
+                <left>968</left><top>762</top><width>264</width><height>52</height>
+                <font>font12</font><label>Seek +1s</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="16FFFFFF">common/umbdialog.png</texturenofocus>
+                <enable>!String.IsEmpty(Window().Property(family.audit.can_mark))</enable>
+                <onleft>109</onleft><onright>111</onright><onup>112</onup><ondown>102</ondown>
+            </control>
+            <control type="button" id="111">
+                <left>1248</left><top>762</top><width>264</width><height>52</height>
+                <font>font12</font><label>Mark reference</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="16FFFFFF">common/umbdialog.png</texturenofocus>
+                <enable>!String.IsEmpty(Window().Property(family.audit.can_mark))</enable>
+                <onleft>110</onleft><onright>106</onright><onup>112</onup><ondown>103</ondown>
+            </control>
+            <control type="button" id="106">
+                <left>1528</left><top>762</top><width>264</width><height>52</height>
+                <font>font12</font><label>Auto-align (beta)</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="16FFFFFF">common/umbdialog.png</texturenofocus>
+                <enable>!String.IsEmpty(Window().Property(family.audit.can_align))</enable>
+                <onleft>111</onleft><onright>107</onright><onup>105</onup><ondown>103</ondown>
+            </control>
+        </control>
+        <!-- Primary bottom audit dock -->
+        <control type="image">
+            <left>72</left><top>828</top><width>1776</width><height>238</height>
+            <texture border="24" colordiffuse="AA000000">common/shadow-24.png</texture>
+        </control>
+        <control type="image">
+            <left>95</left><top>847</top><width>1730</width><height>200</height>
+            <texture border="16" colordiffuse="2BFFFFFF">common/umbdialog.png</texture>
+        </control>
+        <control type="image">
+            <left>96</left><top>848</top><width>1728</width><height>198</height>
+            <texture border="16" colordiffuse="F00D1520">common/umbdialog.png</texture>
+        </control>
+        <control type="label">
+            <left>128</left><top>862</top><width>1664</width><height>24</height>
+            <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
+            <label>[COLOR FFF5C469][B]PARENT REVIEW[/B][/COLOR]  ·  Select a control  ·  Back stops playback</label>
+        </control>
+        <control type="progress">
+            <left>128</left><top>894</top><width>1664</width><height>4</height>
+            <info>Player.Progress</info>
+            <texturebg border="2" colordiffuse="22FFFFFF">common/umbprogresswhitesmall.png</texturebg>
+            <lefttexture colordiffuse="00000000">common/umbwhite.png</lefttexture>
+            <midtexture border="2" colordiffuse="FFF5C469">common/umbprogresswhitesmall.png</midtexture>
+            <righttexture colordiffuse="00000000">common/umbwhite.png</righttexture>
+            <overlaytexture colordiffuse="00000000">common/umbwhite.png</overlaytexture>
+        </control>
+        <!-- Row 1: Audit navigation -->
+        <control type="button" id="100">
+            <left>128</left><top>910</top><width>404</width><height>54</height>
+            <font>font12</font><label>Next marked scene</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
+            <onleft>103</onleft><onright>101</onright><onup>107</onup><ondown>104</ondown>
+        </control>
+        <control type="button" id="101">
+            <left>548</left><top>910</top><width>404</width><height>54</height>
+            <font>font12</font><label>Previous scene</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
+            <onleft>100</onleft><onright>102</onright><onup>108</onup><ondown>113</ondown>
+        </control>
+        <control type="button" id="102">
+            <left>968</left><top>910</top><width>404</width><height>54</height>
+            <font>font12</font><label>Switch audit view</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
+            <onleft>101</onleft><onright>103</onright><onup>110</onup><ondown>112</ondown>
+        </control>
+        <control type="button" id="103">
+            <left>1388</left><top>910</top><width>404</width><height>54</height>
+            <font>font12</font><label>Play / pause</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFF1F5F9</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="18FFFFFF">common/umbdialog.png</texturenofocus>
+            <onleft>102</onleft><onright>100</onright><onup>106</onup><ondown>105</ondown>
+        </control>
+        <!-- Row 2: Inspection, timing drawer, switch back to filtered mode, and stop -->
+        <control type="button" id="104">
+            <left>128</left><top>976</top><width>404</width><height>52</height>
+            <font>font12</font><label>Details</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFCBD5E1</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="0DFFFFFF">common/umbdialog.png</texturenofocus>
+            <onleft>105</onleft><onright>113</onright><onup>100</onup><ondown>100</ondown>
+        </control>
+        <control type="button" id="113">
+            <left>548</left><top>976</top><width>404</width><height>52</height>
+            <font>font12</font><label>Timing tools</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFCBD5E1</textcolor><focusedcolor>FF141008</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FFF5C469">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="0DFFFFFF">common/umbdialog.png</texturenofocus>
+            <onleft>104</onleft><onright>112</onright><onup>101</onup><ondown>101</ondown>
+        </control>
+        <control type="button" id="112">
+            <left>968</left><top>976</top><width>404</width><height>52</height>
+            <font>font12</font><label>Enable reviewed filters</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FF5EEAD4</textcolor><focusedcolor>FF0B141D</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FF5EEAD4">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="1F5EEAD4">common/umbdialog.png</texturenofocus>
+            <onleft>113</onleft><onright>105</onright><onup>102</onup><ondown>102</ondown>
+        </control>
+        <control type="button" id="105">
+            <left>1388</left><top>976</top><width>404</width><height>52</height>
+            <font>font12</font><label>Stop audit</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+            <textcolor>FFFCA5A5</textcolor><focusedcolor>FF180B0B</focusedcolor><disabledcolor>FF475569</disabledcolor>
+            <texturefocus border="16" colordiffuse="FFF87171">common/umbdialog.png</texturefocus>
+            <texturenofocus border="16" colordiffuse="18F87171">common/umbdialog.png</texturenofocus>
+            <onleft>112</onleft><onright>104</onright><onup>103</onup><ondown>103</ondown>
+        </control>
+    </controls>
+</window>

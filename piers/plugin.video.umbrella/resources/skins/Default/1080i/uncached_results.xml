@@ -147,13 +147,49 @@
 			<!-- </control> -->
 
 <!-- Sources List -->
+            <control type="group">
+                <description>Family filter availability (title/episode level, not stream compatibility)</description>
+                <visible>!String.IsEmpty(Window().Property(umbrella.cleanstream.status))</visible>
+                <control type="image">
+                    <left>35</left>
+                    <top>143</top>
+                    <width>1302</width>
+                    <height>42</height>
+                    <texture border="16" colordiffuse="24FFFFFF">common/umbdialog.png</texture>
+                </control>
+                <control type="image">
+                    <left>36</left>
+                    <top>144</top>
+                    <width>1300</width>
+                    <height>40</height>
+                    <texture border="16" colordiffuse="D60D1520">common/umbdialog.png</texture>
+                </control>
+                <control type="image">
+                    <left>50</left>
+                    <top>153</top>
+                    <width>4</width>
+                    <height>22</height>
+                    <texture colordiffuse="FF5EEAD4">common/umbwhite.png</texture>
+                </control>
+                <control type="label">
+                    <left>68</left>
+                    <top>144</top>
+                    <width>1252</width>
+                    <height>40</height>
+                    <font>font12</font>
+                    <textcolor>FFE2E8F0</textcolor>
+                    <aligny>center</aligny>
+                    <label>$INFO[Window().Property(umbrella.cleanstream.status)]</label>
+                    <scroll>true</scroll>
+                </control>
+            </control>
 			<control type="list" id="2001">
 				<description>Uncached Torrent List</description>
 				<viewtype>list</viewtype>
 				<left>0</left>
-				<top>150</top>
+				<top>190</top>
 				<width>1350</width>
-				<height>800</height>
+				<height>760</height>
 				<onright>2001</onright>
 				<onleft>2001</onleft>
 				<onup>2001</onup>
@@ -496,7 +532,7 @@
 						<aligny>center</aligny>
 						<aspectratio>keep</aspectratio>
 						<texture>source/av1.png</texture>
-						<visible>String.Contains(Container(2000).ListItem.Property(umbrella.extra_info),AV1)</visible>
+						<visible>String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),AV1)</visible>
 					</control>
 					<control type="image">
 						<description>HEVC/H.265 Icon</description>
@@ -508,7 +544,7 @@
 						<aspectratio>keep</aspectratio>
 						<texture>source/hevc.png</texture>
 						<!-- <visible>String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),HEVC) | [String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),DOLBY-VISION) | String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),HDR)] + !String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),HDRIP) + !String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),AVC)</visible> -->
-						<visible>String.Contains(Container(2000).ListItem.Property(umbrella.extra_info),HEVC)</visible>
+						<visible>String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),HEVC)</visible>
 					</control>
 					<control type="image">
 						<description>AVC/H.264 Icon</description>
@@ -651,7 +687,7 @@
 						<aligny>center</aligny>
 						<aspectratio>keep</aspectratio>
 						<texture>audio/opus.png</texture>
-						<visible>String.Contains(Container(2000).ListItem.Property(umbrella.extra_info),OPUS)</visible>
+						<visible>String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),OPUS)</visible>
 					</control>
 					<control type="image">
 						<description>DOLBY-ATMOS Icon</description>
@@ -772,7 +808,7 @@
 						<aligny>center</aligny>
 						<aspectratio>keep</aspectratio>
 						<texture>audio/flac.png</texture>
-						<visible>String.Contains(Container(2000).ListItem.Property(umbrella.extra_info),FLAC)</visible>
+						<visible>String.Contains(Container(2001).ListItem.Property(umbrella.extra_info),FLAC)</visible>
 					</control>
 					<control type="image">
 						<description>MULTI-LANG Icon</description>
