@@ -41,6 +41,7 @@ from guide_schema import (
     validate_event,
 )
 from language_detector import (
+    build_anchor_srt,
     build_dialogue_scene_map,
     detect_language_events,
     parse_subtitle_cues,
@@ -789,12 +790,14 @@ def generate_content_guide(
     primary_cues = []
     dialogue_map = ''
     reference_anchor = None
+    anchor_srt = ''
     if subtitle_records:
         parsed_sub = parse_subtitle_cues(subtitle_records[0]['text'])
         primary_cues = parsed_sub['cues']
         if primary_cues:
             dialogue_map = build_dialogue_scene_map(primary_cues)
             reference_anchor = pick_dialogue_reference_anchor(primary_cues)
+            anchor_srt = build_anchor_srt(primary_cues)
             # Flag edition runtime mismatch if known runtime differs materially (>3 min) from subtitle length!
             if media.get('runtimeSeconds') and parsed_sub['durationSeconds'] > 0:
                 diff = abs(int(media['runtimeSeconds']) - parsed_sub['durationSeconds'])
@@ -1091,6 +1094,7 @@ def generate_content_guide(
         'sources': sources,
         'limitations': dedup_lims,
         'referenceAnchor': reference_anchor,
+        'anchorSrt': anchor_srt,
         'telemetry': telemetry,
         'generatedAt': now_iso(),
     })

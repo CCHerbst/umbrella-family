@@ -599,3 +599,58 @@ def pick_dialogue_reference_anchor(cues):
                     'description': 'Dialogue landmark: "%s"' % quote,
                 }
     return None
+
+
+def build_anchor_srt(cues, max_cues=360):
+    """Build a compact, evenly distributed SRT of distinctive dialogue cues for automatic Kodi alignment."""
+    candidates = []
+    text_counts = {}
+    for c in cues or []:
+        raw_txt = str(c.get('text') or '').strip()
+        if not raw_txt or _SUBTITLE_AD_RE.search(raw_txt):
+            continue
+        clean_txt = re.sub(r'<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\([^)]*\)', ' ', raw_txt)
+        clean_txt = re.sub(r'\s+', ' ', clean_txt).strip()
+        words = re.findall(r'[a-z0-9]+', clean_txt.lower())
+        if len(words) < 3 and len(clean_txt) < 16:
+            continue
+        try:
+            start = float(c['startSeconds'])
+            end = float(c['endSeconds'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start < 0 or end <= start:
+            continue
+        norm = ' '.join(words)
+        text_counts[norm] = text_counts.get(norm, 0) + 1
+        candidates.append((start, end, clean_txt[:180], norm))
+
+    unique = [(s, e, txt) for s, e, txt, norm in candidates if text_counts.get(norm, 0) == 1]
+    if len(unique) < 8:
+        unique = [(s, e, txt) for s, e, txt, _ in candidates]
+    if not unique:
+        return ''
+
+    if len(unique) > max_cues:
+        # Evenly spread across the full timeline, always retaining start and end cues
+        step = (len(unique) - 1) / float(max_cues - 1)
+        picked = []
+        last_idx = -1
+        for i in range(max_cues):
+            idx = int(round(i * step))
+            if idx != last_idx and 0 <= idx < len(unique):
+                picked.append(unique[idx])
+                last_idx = idx
+        unique = picked
+
+    def _srt_ts(sec):
+        ms = int(round(max(0.0, float(sec)) * 1000.0))
+        h, ms = divmod(ms, 3600000)
+        m, ms = divmod(ms, 60000)
+        s, ms = divmod(ms, 1000)
+        return '%02d:%02d:%02d,%03d' % (h, m, s, ms)
+
+    blocks = []
+    for idx, (s, e, txt) in enumerate(unique, 1):
+        blocks.append('%d\n%s --> %s\n%s' % (idx, _srt_ts(s), _srt_ts(e), txt))
+    return '\n\n'.join(blocks) + '\n'

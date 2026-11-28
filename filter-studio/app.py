@@ -30,8 +30,9 @@ from ai_pipeline import (
     GuideJobManager,
     apply_human_revisions_to_guide,
 )
-from evidence import discover_editions, imdb_autocomplete, resolve_media_identity
+from evidence import discover_editions, fetch_public_subtitle, imdb_autocomplete, resolve_media_identity
 from formats import export_edl, export_mcf, export_skp, parse_pasted_table
+from language_detector import build_anchor_srt, parse_subtitle_cues
 from guide_schema import (
     ALL_CATEGORIES,
     CONFIG_PRESETS,
@@ -313,6 +314,59 @@ def make_handler(
                     return
                 items = store.list_sheets(imdb=imdb, media_type=media_type, season=s_int, episode=e_int, query=query)
                 self._send_json(200, {'filters': items, 'count': len(items)})
+                return
+
+            m_anchors = re.fullmatch(r'/api/filters/([a-zA-Z0-9_-]{4,64})/anchors', path)
+            if m_anchors:
+                sheet_id = m_anchors.group(1)
+                sheet = store.get(sheet_id)
+                if not sheet:
+                    self._send_json(404, {'error': 'Filter not found'})
+                    return
+                anchor_srt = store.get_sheet_anchors(sheet_id).strip()
+                if not anchor_srt:
+                    anchor_srt = store.find_guide_anchors(
+                        sheet['imdb'],
+                        media_type=sheet['media_type'],
+                        season=sheet.get('season'),
+                        episode=sheet.get('episode'),
+                    ).strip()
+                    if anchor_srt:
+                        store.set_sheet_anchors(sheet_id, anchor_srt)
+                if not anchor_srt:
+                    is_guide_sheet = 'Published from AI Content Guide' in str(sheet.get('notes') or '')
+                    allow_fetch = is_guide_sheet or (qs.get('autofetch') or ['0'])[0] == '1'
+                    if allow_fetch:
+                        try:
+                            if subtitle_fetcher is not None:
+                                fetched = subtitle_fetcher(
+                                    sheet['imdb'],
+                                    media_type=sheet['media_type'],
+                                    season=sheet.get('season'),
+                                    episode=sheet.get('episode'),
+                                    language='en',
+                                )
+                            else:
+                                fetched = fetch_public_subtitle(
+                                    sheet['imdb'],
+                                    media_type=sheet['media_type'],
+                                    season=sheet.get('season'),
+                                    episode=sheet.get('episode'),
+                                    edition=sheet.get('edition'),
+                                    subdl_api_key=self._effective_subdl_key(),
+                                    opensubtitles_api_key=self._effective_opensubtitles_key(),
+                                )
+                            if fetched and fetched.get('text'):
+                                parsed = parse_subtitle_cues(fetched['text'])
+                                anchor_srt = build_anchor_srt(parsed.get('cues') or []).strip()
+                                if anchor_srt:
+                                    store.set_sheet_anchors(sheet_id, anchor_srt)
+                        except Exception:
+                            anchor_srt = ''
+                if not anchor_srt:
+                    self._send_json(404, {'error': 'No dialogue timing anchors available for this filter'})
+                    return
+                self._send(200, anchor_srt + '\n', 'text/plain; charset=utf-8')
                 return
 
             m_export = re.fullmatch(r'/api/filters/([a-zA-Z0-9_-]{4,64})\.(mcf|edl|skp)', path)

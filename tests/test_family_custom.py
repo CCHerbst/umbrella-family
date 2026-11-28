@@ -396,6 +396,194 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
         self.assertEqual(created[0].props['family.picker.watch_label'], 'Watch with this version')
         self.assertEqual(created[0].props['family.picker.compare_label'], 'Full scene list')
 
+    def test_cleancut_automatic_smart_alignment_and_streamlined_launch(self):
+        # Build 10 distinctive dialogue cues spanning 00:00:30 to 00:20:00
+        def _mk_srt(shift=0.0):
+            lines_data = [
+                (30, 'Good morning everyone welcome aboard the ocean liner today'),
+                (120, 'Look at the horizon across the Atlantic ocean right now'),
+                (240, 'We should head down to the dining room before dinner starts'),
+                (360, 'Have you seen the portrait sketches inside that leather portfolio'),
+                (480, 'The orchestra is tuning their violins on the grand staircase'),
+                (620, 'Captain says the wireless operators received an ice warning message'),
+                (760, 'Please hold onto the wooden railing while the wind blows hard'),
+                (900, 'All passengers must gather near the lifeboats on the upper deck'),
+                (1040, 'Keep your lantern raised high so the rescue boat can spot us'),
+                (1180, 'Nobody will ever forget the quiet stillness of that cold night'),
+            ]
+            out = []
+            for idx, (sec, txt) in enumerate(lines_data, 1):
+                s = sec + shift
+                e = s + 3.0
+                def _ts(v):
+                    ms = int(round(v * 1000))
+                    h, ms = divmod(ms, 3600000)
+                    m, ms = divmod(ms, 60000)
+                    ss, ms = divmod(ms, 1000)
+                    return '%02d:%02d:%02d,%03d' % (h, m, ss, ms)
+                out.append('%d\n%s --> %s\n%s' % (idx, _ts(s), _ts(e), txt))
+            return '\n\n'.join(out) + '\n'
+
+        anchor_srt = _mk_srt(0.0)
+        shifted_stream_srt = _mk_srt(12.0)  # Stream has +12.0s studio bumper offset
+
+        code, created_sheet = self._json('POST', '/api/filters', {
+            'title': 'Synced Voyage',
+            'year': 2022,
+            'imdb': 'tt4444555',
+            'media_type': 'movie',
+            'version_label': 'Kids (8+)',
+            'edition': 'Theatrical',
+            'author': 'CleanCut',
+            'anchor_srt': anchor_srt,
+            'segments': [
+                {'start': 300, 'end': 330, 'situation': 'Intense scene', 'reason': 'Peril',
+                 'categories': ['fear'], 'intensity': 'high', 'action': 'skip', 'enabled': True},
+            ],
+        })
+        self.assertEqual(code, 201)
+        self.assertTrue(created_sheet['has_anchors'])
+
+        # Verify /api/filters/<id>/anchors serves the compact dialogue anchor SRT
+        fetched_anchors = custom.fetch_custom_anchors(self.base, created_sheet['id'], request=_local_req)
+        self.assertIn('welcome aboard the ocean liner', fetched_anchors)
+
+        class FakeListItem:
+            def __init__(self, label='', label2=''):
+                self.label, self.label2, self.props = label, label2, {}
+            def setProperty(self, k, v):
+                self.props[k] = v
+
+        class FakeListControl:
+            def __init__(self):
+                self.items = []
+                self.selected = 0
+            def reset(self):
+                self.items.clear()
+            def addItems(self, items):
+                self.items.extend(items)
+            def getSelectedPosition(self):
+                return self.selected
+
+        click_control = [100]  # 100 = Watch with this version; 103 = Timing tools
+        class FakeWindowXMLDialog:
+            def __init__(self, xml, path, skin, res):
+                self.props = {}
+                self.list_ctrl = FakeListControl()
+                self.focused = None
+            def setProperty(self, k, v):
+                self.props[k] = v
+            def getControl(self, cid):
+                return self.list_ctrl
+            def setFocusId(self, cid):
+                self.focused = cid
+            def getFocusId(self):
+                return self.focused
+            def close(self):
+                pass
+            def doModal(self):
+                self.onInit()
+                self.onClick(click_control[0])
+
+        fake_xbmcgui = type('FakeXbmcGui', (), {'WindowXMLDialog': FakeWindowXMLDialog, 'ListItem': FakeListItem})
+        self.control.addonId.return_value = 'plugin.video.umbrella'
+        self.control.addonPath.return_value = '/addons/plugin.video.umbrella'
+        self.control.dataPath = self.tmpdir.name
+        self.player.imdb = 'tt4444555'
+        self.player.name = 'Synced Voyage (2022)'
+        self.values.update({
+            'family.enabled': 'true',
+            'family.preferred': '7',
+            'family.custom_server': self.base,
+            'family.padding': '0',
+            'family.remember_timing': 'true',
+            'family.stream_probe': 'false',
+            'family.fear': '1',
+        })
+        orig_browse = custom.browse_custom
+        stream_url = 'https://cdn.example/Synced.Voyage.2022.1080p.mkv'
+
+        # 1. Watch directly via CleanCut picker -> auto-aligns +12.0s AND skips redundant textviewer & yesnocustom!
+        self.control.dialog.textviewer.reset_mock()
+        self.control.dialog.yesnocustom.reset_mock()
+        self.control.notification.reset_mock()
+        with unittest.mock.patch.dict(sys.modules, {'xbmcgui': fake_xbmcgui}), \
+             unittest.mock.patch('resources.lib.modules.family_filter_custom.browse_custom',
+                                 side_effect=lambda *a, **kw: orig_browse(*a, request=_local_req, **kw)), \
+             unittest.mock.patch('resources.lib.modules.family_filter_subtitles.fetch_auto_stream_srt',
+                                 return_value=(shifted_stream_srt, 'Hash-matched captions')):
+            session = self.kodi.prepare(self.player, stream_url)
+        self.assertIsNotNone(session)
+        self.assertEqual(len(session.timeline['skip']), 1)
+        self.assertAlmostEqual(session.timeline['skip'][0][0], 312.0, delta=0.2)
+        self.assertAlmostEqual(session.timeline['skip'][0][1], 342.0, delta=0.2)
+        self.control.dialog.textviewer.assert_not_called()
+        self.control.dialog.yesnocustom.assert_not_called()
+        self.control.notification.assert_called()
+        self.assertIn('Auto-aligned', self.control.notification.call_args.kwargs['message'])
+
+        # 2. Re-playing the same stream recalls saved alignment automatically without fetching captions again!
+        self.control.dialog.textviewer.reset_mock()
+        self.control.dialog.yesnocustom.reset_mock()
+        with unittest.mock.patch.dict(sys.modules, {'xbmcgui': fake_xbmcgui}), \
+             unittest.mock.patch('resources.lib.modules.family_filter_custom.browse_custom',
+                                 side_effect=lambda *a, **kw: orig_browse(*a, request=_local_req, **kw)), \
+             unittest.mock.patch('resources.lib.modules.family_filter_subtitles.fetch_auto_stream_srt',
+                                 side_effect=AssertionError('Should recall saved alignment instead of refetching')):
+            session2 = self.kodi.prepare(self.player, stream_url)
+        self.assertAlmostEqual(session2.timeline['skip'][0][0], 312.0, delta=0.2)
+        self.control.dialog.yesnocustom.assert_not_called()
+
+        # 3. Clicking "Timing tools" (id 103) in CleanCut picker opens Timing tools directly
+        click_control[0] = 103
+        self.values['family.remember_timing'] = 'false'
+        self.control.dialog.select.reset_mock()
+        self.control.dialog.select.return_value = 0  # Enter offsets manually
+        self.control.dialog.input.return_value = '5'
+        self.control.dialog.yesnocustom.return_value = 1
+        with unittest.mock.patch.dict(sys.modules, {'xbmcgui': fake_xbmcgui}), \
+             unittest.mock.patch('resources.lib.modules.family_filter_custom.browse_custom',
+                                 side_effect=lambda *a, **kw: orig_browse(*a, request=_local_req, **kw)):
+            session3 = self.kodi.prepare(self.player, stream_url)
+        self.assertEqual(self.control.dialog.select.call_args.args[0], 'Timing tools')
+        self.assertEqual(session3.timeline['skip'], [(305.0, 335.0)])
+        self.control.dialog.yesnocustom.assert_called_once()
+
+        # 4. Parent Audit mode STILL requires explicit unfiltered confirmation even via CleanCut picker
+        click_control[0] = 100
+        self.values['family.audit_next'] = '2'
+        self.control.dialog.yesnocustom.reset_mock()
+        self.control.dialog.yesnocustom.return_value = 1
+        with unittest.mock.patch.dict(sys.modules, {'xbmcgui': fake_xbmcgui}), \
+             unittest.mock.patch('resources.lib.modules.family_filter_custom.browse_custom',
+                                 side_effect=lambda *a, **kw: orig_browse(*a, request=_local_req, **kw)), \
+             unittest.mock.patch('resources.lib.modules.family_filter_subtitles.fetch_auto_stream_srt',
+                                 return_value=(None, None)):
+            audit_session = self.kodi.prepare(self.player, stream_url)
+        self.assertIsNotNone(audit_session)
+        self.control.dialog.yesnocustom.assert_called_once()
+        self.assertIn('WILL play', self.control.dialog.yesnocustom.call_args.args[1])
+
+        # 5. Extra-footage cut warning DOES pause with a focused warning confirmation dialog
+        self.values['family.audit_next'] = '0'
+        self.control.dialog.yesnocustom.reset_mock()
+        self.control.dialog.yesnocustom.return_value = 1
+        fake_auto = ({
+            'time_map': {'mode': 'piecewise', 'scale': 1.0, 'offset': 0.0, 'anchors': [[0.0, 0.0], [1000.0, 1050.0]]},
+            'summary': 'Auto-aligned (Hash-matched captions · cut detected)',
+            'short_summary': 'Hash-matched captions · cut detected',
+            'unreviewed_gaps': [(600.0, 650.0, 50.0)],
+            'target_source': 'Hash-matched captions',
+        }, None)
+        with unittest.mock.patch.dict(sys.modules, {'xbmcgui': fake_xbmcgui}), \
+             unittest.mock.patch('resources.lib.modules.family_filter_custom.browse_custom',
+                                 side_effect=lambda *a, **kw: orig_browse(*a, request=_local_req, **kw)), \
+             unittest.mock.patch.object(self.kodi, 'auto_align_cleancut', return_value=fake_auto):
+            warn_session = self.kodi.prepare(self.player, stream_url)
+        self.assertIsNotNone(warn_session)
+        self.control.dialog.yesnocustom.assert_called_once()
+        self.assertIn('EXTRA FOOTAGE', self.control.dialog.yesnocustom.call_args.args[1])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -96,14 +96,20 @@ def build_picker_item_data(item):
         'Audio unchanged' if mute_count == 0 else 'Dialogue mutes active')
     range_num, range_sub = intensity_range_summary(item)
 
-    if item.get('has_reference') and item.get('reference_time') is not None:
+    if item.get('has_anchors'):
+        timing_ok = 'true'
+        timing_num = 'Auto-sync'
+        timing_sub = ('Ref @ ' + format_clock_short(item['reference_time'])
+                      if (item.get('has_reference') and item.get('reference_time') is not None)
+                      else 'Aligns to your stream')
+    elif item.get('has_reference') and item.get('reference_time') is not None:
         timing_ok = 'true'
         timing_num = 'Landmark set'
         timing_sub = 'Ref @ ' + format_clock_short(item['reference_time'])
     else:
         timing_ok = ''
-        timing_num = 'Unverified'
-        timing_sub = 'Review before play'
+        timing_num = 'Auto-sync'
+        timing_sub = 'Checks on play'
 
     lines = []
     if cat_counts:
@@ -274,14 +280,21 @@ def choose_cleancut_version(title, items, control):
                         return
                     if control_id in (200, 100):
                         self.chosen_index = self._selected_index()
+                        self.chosen_action = 'watch'
                         self._closed = True
                         self.close()
                     elif control_id == 101:
                         self.control.dialog.textviewer(
                             'Compare CleanCut versions  ·  ' + str(self.title),
                             format_comparison_text(self.title, self.items))
+                    elif control_id == 103:
+                        self.chosen_index = self._selected_index()
+                        self.chosen_action = 'timing'
+                        self._closed = True
+                        self.close()
                     elif control_id == 102:
                         self.chosen_index = -1
+                        self.chosen_action = 'cancel'
                         self._closed = True
                         self.close()
 
@@ -301,9 +314,9 @@ def choose_cleancut_version(title, items, control):
                     self.setProperty('family.picker.compare_label',
                                      'Full scene list' if single else 'Compare all versions')
                     self.setProperty('family.picker.footer_hint',
-                                     'Press OK to watch  ·  Right arrow for Full scene list'
+                                     'Auto-aligns timing when stream captions match  ·  Beta filter  ·  Press OK to watch'
                                      if single else
-                                     'Press OK on a version to watch  ·  Right arrow for Compare')
+                                     'Auto-aligns timing when stream captions match  ·  Beta filter  ·  OK to watch  ·  Right arrow for Compare & Timing')
                     list_ctrl = self.getControl(200)
                     list_ctrl.reset()
                     list_items = []
@@ -329,6 +342,7 @@ def choose_cleancut_version(title, items, control):
                     action_id = action.getId()
                     if action_id in (9, 10, 92, 216):
                         self.chosen_index = -1
+                        self.chosen_action = 'cancel'
                         self._closed = True
                         self.close()
                         return
@@ -337,7 +351,7 @@ def choose_cleancut_version(title, items, control):
                             fid = self.getFocusId()
                         except Exception:
                             fid = 200
-                        if fid in (200, 100, 101, 102):
+                        if fid in (200, 100, 101, 102, 103):
                             self._activate(fid)
                             return
                     self._apply_preview(self._selected_index())
@@ -348,15 +362,20 @@ def choose_cleancut_version(title, items, control):
             window.title = title
             window.control = control
             window.chosen_index = -1
+            window.chosen_action = 'watch'
             window._closed = False
             window._preview_index = -1
             window._item_data = []
             window.doModal()
             idx = window.chosen_index
+            action = window.chosen_action
             del window
             if type(idx) is not int or idx < 0 or idx >= len(items):
                 raise FilterError('CleanCut filter selection cancelled')
-            return items[idx]
+            chosen = dict(items[idx])
+            chosen['_picker_reviewed'] = True
+            chosen['_picker_action'] = action
+            return chosen
         except FilterError:
             raise
         except Exception:

@@ -113,10 +113,9 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: now displays the rich split-pane CleanCut details screen even when a single version is saved, '
-        'and renders exact Skip (coral-red) and Mute (amber-gold) range markers directly on the playback and '
-        'Parent Audit timeline bars with a matching color legend. Retains CleanCut-first ordering, fixed picker '
-        'navigation, deep-blue Kodi overlays, and deferred CDN probing.' % beta)
+        'Beta %s: automatic smart time alignment for CleanCut filters using dialogue anchors and stream captions, '
+        'streamlined CleanCut launch (no redundant raw text/confirmation popups after selecting a version, with '
+        'optional Timing tools button in the picker), timeline Skip/Mute markers, and rich single-version picker.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

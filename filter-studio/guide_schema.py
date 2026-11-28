@@ -456,6 +456,9 @@ def validate_event(raw, sources_by_id, runtime_seconds=None, strict_ids=True):
     if review_status not in REVIEW_STATUSES:
         review_status = 'unreviewed'
 
+    raw_action = str(raw.get('action') or '').strip().lower()
+    action_val = raw_action if raw_action in ('skip', 'mute') else ('mute' if is_language_only else 'skip')
+
     event = {
         'id': ev_id,
         'startSeconds': start_sec,
@@ -467,6 +470,7 @@ def validate_event(raw, sources_by_id, runtime_seconds=None, strict_ids=True):
         'categories': categories,
         'primaryCategory': primary,
         'intensity': computed_intensity,
+        'action': action_val,
         'reason': reason,
         'evidenceIds': evidence_ids,
         'contentConfidence': confidence,
@@ -696,6 +700,7 @@ def validate_content_guide(payload):
         'sources': sources,
         'limitations': limitations,
         'referenceAnchor': payload.get('referenceAnchor'),
+        'anchorSrt': str(payload.get('anchorSrt') or '')[:262144],
         'telemetry': payload.get('telemetry') or {},
         'generatedAt': str(payload.get('generatedAt') or now_iso()),
     }
@@ -992,7 +997,9 @@ def guide_to_filter_sheet_payload(guide, version_label='Standard', options=None)
 
         cat_ids = [c['category'] for c in row_cats]
         row_int = highest_intensity(row_cats)
-        # Tight individual mute cues for grouped language occurrences
+        raw_row_action = str(row.get('action') or '').strip().lower()
+        row_action = raw_row_action if raw_row_action in ('skip', 'mute') else ('mute' if is_lang else 'skip')
+        # Tight individual mute/skip cues for grouped language occurrences
         if is_lang and row.get('occurrences'):
             for occ in row['occurrences']:
                 s_val = max(0, int(occ['startSeconds']))
@@ -1004,7 +1011,7 @@ def guide_to_filter_sheet_payload(guide, version_label='Standard', options=None)
                     'end': e_val,
                     'situation': row['situation'],
                     'reason': row['reason'],
-                    'action': 'mute',
+                    'action': row_action,
                     'categories': [occ.get('subtype') or cat_ids[0]],
                     'intensity': occ.get('intensity') or row_int,
                     'enabled': True,
@@ -1022,7 +1029,7 @@ def guide_to_filter_sheet_payload(guide, version_label='Standard', options=None)
                 'end': e_val,
                 'situation': row['situation'],
                 'reason': row['reason'],
-                'action': 'mute' if is_lang else 'skip',
+                'action': row_action,
                 'categories': cat_ids,
                 'intensity': row_int,
                 'enabled': True,
@@ -1061,6 +1068,7 @@ def guide_to_filter_sheet_payload(guide, version_label='Standard', options=None)
         'notes': ' '.join(note_parts)[:600],
         'reference_time': ref.get('seconds'),
         'reference_desc': ref.get('description') or '',
+        'anchor_srt': str(guide.get('anchorSrt') or '')[:262144],
         'segments': segments,
     }
 

@@ -272,6 +272,18 @@
     .inten-high { background: var(--amber-soft); color: var(--amber); border-color: rgba(245,196,105,0.35); }
     .inten-very_high { background: var(--rose-soft); color: var(--rose); border-color: rgba(251,113,133,0.4); }
 
+    /* Interactive Skip / Mute action badge (matches Kodi timeline marker colors) */
+    .action-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 700; white-space: nowrap; border: 1px solid transparent;
+      cursor: pointer; transition: transform 100ms, filter 120ms, box-shadow 120ms;
+    }
+    .action-pill:hover { filter: brightness(1.06); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .action-pill:active { transform: scale(0.97); }
+    .action-dot { width: 7px; height: 7px; border-radius: 2px; background: currentColor; }
+    .action-skip { background: var(--rose-soft); color: var(--rose); border-color: rgba(244,63,94,0.36); }
+    .action-mute { background: var(--amber-soft); color: var(--amber); border-color: rgba(245,158,11,0.38); }
+
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
       padding: 18px 20px; margin-bottom: 18px; backdrop-filter: blur(12px);
@@ -897,16 +909,17 @@
           </div>
         </div>
 
-        <!-- Exact 5 Visible Columns Table -->
+        <!-- Content Guide Table -->
         <div class="table-wrap">
           <table class="guide-table">
             <thead>
               <tr>
                 <th style="width:215px;">Time frame</th>
                 <th style="min-width:200px;">Situation</th>
-                <th style="width:185px;">Category</th>
-                <th style="width:125px;">Intensity</th>
-                <th style="min-width:240px;">Reason for concern</th>
+                <th style="width:175px;">Category</th>
+                <th style="width:118px;">Intensity</th>
+                <th style="width:94px;">Action</th>
+                <th style="min-width:230px;">Reason for concern</th>
               </tr>
             </thead>
             <tbody id="gd-tbody"></tbody>
@@ -922,9 +935,10 @@
                 <tr>
                   <th style="width:180px;">Time frame</th>
                   <th style="min-width:200px;">Situation</th>
-                  <th style="width:185px;">Category</th>
-                  <th style="width:125px;">Intensity</th>
-                  <th style="min-width:240px;">Reason for concern</th>
+                  <th style="width:175px;">Category</th>
+                  <th style="width:118px;">Intensity</th>
+                  <th style="width:94px;">Action</th>
+                  <th style="min-width:230px;">Reason for concern</th>
                 </tr>
               </thead>
               <tbody id="gd-untimed-tbody"></tbody>
@@ -1145,7 +1159,7 @@
           <label class="field-label" for="dr-reason">Reason for concern</label>
           <textarea class="textarea" id="dr-reason" style="min-height:60px;"></textarea>
         </div>
-        <div class="grid-2" style="margin-bottom:10px;">
+        <div class="grid-3" style="margin-bottom:10px;">
           <div>
             <label class="field-label" for="dr-int">Primary Intensity</label>
             <select class="select" id="dr-int">
@@ -1153,6 +1167,13 @@
               <option value="moderate">Moderate</option>
               <option value="high">High</option>
               <option value="very_high">Very High</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="dr-action">Playback Action</label>
+            <select class="select" id="dr-action">
+              <option value="skip">Skip scene</option>
+              <option value="mute">Mute audio</option>
             </select>
           </div>
           <div>
@@ -1855,6 +1876,14 @@
       return '<span class="badge">Not established</span>';
     }
 
+    function effectiveRowAction(row) {
+      const explicit = String(row?.action || '').toLowerCase();
+      if (explicit === 'skip' || explicit === 'mute') return explicit;
+      const cats = row?.categories || [];
+      const isLang = cats.length > 0 && cats.every(c => LANG_SET.has(c.category));
+      return isLang ? 'mute' : 'skip';
+    }
+
     function renderGuideRowHtml(r) {
       const blur = $('gd-spoiler-hide').checked;
       const isEnabled = isRowEnabledInActiveView(r);
@@ -1863,6 +1892,8 @@
       const catNames = (r.categories || []).map(c => CAT_LABELS[c.category] || c.category).join(', ');
       const intId = r.intensity || 'moderate';
       const intLbl = INT_LABELS[intId] || intId;
+      const act = effectiveRowAction(r);
+      const actLbl = act === 'mute' ? 'Mute' : 'Skip';
       const tf = r.timeFrame || 'Not established';
       const scopeName = activeCfg ? activeCfg.name : 'Master Guide';
       const extraBadges = [
@@ -1890,6 +1921,7 @@
           <td class="${blur ? 'spoiler-blur' : ''}"><strong class="sit-text">${esc(r.situation)}</strong></td>
           <td>${esc(catNames)}</td>
           <td><span class="inten-pill inten-${esc(intId)}"><span class="inten-dot"></span>${esc(intLbl)}</span></td>
+          <td><button type="button" class="action-pill action-${act}" data-action-eid="${esc(r.id)}" data-action-cur="${act}" title="Playback approach: ${actLbl} (click to switch to ${act === 'mute' ? 'Skip' : 'Mute'})"><span class="action-dot"></span>${actLbl}</button></td>
           <td>${esc(r.reason)}</td>
         </tr>`;
     }
@@ -1962,6 +1994,28 @@
       }
     }
 
+    async function toggleGuideRowAction(eventId, nextAction) {
+      if (!currentGuide) return;
+      const row = (currentGuide.rows || []).find(r => r.id === eventId);
+      if (!row) return;
+      const prev = row.action;
+      row.action = nextAction;
+      renderGuideTable();
+      try {
+        currentGuide = await api(`/api/guides/${currentGuide.id}/events/${encodeURIComponent(eventId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ action: nextAction }),
+        });
+        renderConfigBar();
+        renderGuideTable();
+        toast(`Set playback action to ${nextAction === 'mute' ? 'Mute' : 'Skip'}`);
+      } catch (e) {
+        row.action = prev;
+        renderGuideTable();
+        toast(e.message, true);
+      }
+    }
+
     async function toggleShownGuideRows(nextEnabled) {
       if (!currentGuide) return;
       const activeCfg = getActiveConfig();
@@ -2028,7 +2082,7 @@
 
       const tbody = $('gd-tbody');
       if (!timed.length) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:22px;color:var(--dim);">No timed rows match the current filter.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:22px;color:var(--dim);">No timed rows match the current filter.</td></tr>';
       } else {
         tbody.innerHTML = timed.map(renderGuideRowHtml).join('');
       }
@@ -2046,6 +2100,14 @@
           e.stopPropagation();
           const cur = btn.getAttribute('aria-checked') === 'true';
           toggleGuideRowEnabled(btn.dataset.toggleEid, !cur);
+        });
+      });
+
+      document.querySelectorAll('#gd-tbody [data-action-eid], #gd-untimed-tbody [data-action-eid]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const cur = btn.dataset.actionCur === 'mute' ? 'mute' : 'skip';
+          toggleGuideRowAction(btn.dataset.actionEid, cur === 'mute' ? 'skip' : 'mute');
         });
       });
 
@@ -2284,6 +2346,7 @@
       $('dr-sit').value = row.situation || '';
       $('dr-reason').value = row.reason || '';
       $('dr-int').value = row.intensity || 'moderate';
+      $('dr-action').value = effectiveRowAction(row);
       $('ev-drawer').classList.add('open');
     }
 
@@ -2314,6 +2377,7 @@
             situation: $('dr-sit').value.trim(),
             reason: $('dr-reason').value.trim(),
             categories: updatedCats,
+            action: $('dr-action').value,
             reviewStatus: 'reviewed',
             author: $('dr-author').value.trim() || 'Parent',
           }),

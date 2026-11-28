@@ -120,6 +120,7 @@ def validate_sheet(payload):
         'notes': notes,
         'reference_time': reference_time,
         'reference_desc': reference_desc,
+        'anchor_srt': str(payload.get('anchor_srt') or '')[:262144],
         'segments': segments,
     }
 
@@ -156,6 +157,7 @@ class FilterStore:
                     reference_time REAL,
                     reference_desc TEXT NOT NULL,
                     segments_json TEXT NOT NULL,
+                    anchor_srt TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 )
@@ -163,6 +165,8 @@ class FilterStore:
             cols = {row['name'] for row in conn.execute('PRAGMA table_info(filter_sheets)').fetchall()}
             if 'version_label' not in cols:
                 conn.execute("ALTER TABLE filter_sheets ADD COLUMN version_label TEXT NOT NULL DEFAULT 'Standard'")
+            if 'anchor_srt' not in cols:
+                conn.execute("ALTER TABLE filter_sheets ADD COLUMN anchor_srt TEXT NOT NULL DEFAULT ''")
             conn.execute('CREATE INDEX IF NOT EXISTS idx_sheets_imdb ON filter_sheets(imdb, media_type, season, episode)')
 
             # Canonical AI Content Guides table (cache keyed by canonical identity + edition + language + schema + rubric)
@@ -315,6 +319,7 @@ class FilterStore:
             for s in sorted(enabled_segments, key=lambda x: (float(x['start']), float(x['end'])))[:18]
         ]
 
+        anchor_srt = row['anchor_srt'] if 'anchor_srt' in row.keys() else ''
         out = {
             'id': row['id'],
             'title': row['title'],
@@ -330,6 +335,7 @@ class FilterStore:
             'reference_time': row['reference_time'],
             'reference_desc': row['reference_desc'],
             'has_reference': row['reference_time'] is not None,
+            'has_anchors': bool(str(anchor_srt or '').strip()),
             'segment_count': enabled_count,
             'total_rows': len(segments),
             'skip_count': skip_count,
@@ -346,6 +352,7 @@ class FilterStore:
             'mcf_url': '/api/filters/%s.mcf' % row['id'],
             'edl_url': '/api/filters/%s.edl' % row['id'],
             'skp_url': '/api/filters/%s.skp' % row['id'],
+            'anchors_url': '/api/filters/%s/anchors' % row['id'],
         }
         if include_segments:
             out['segments'] = segments
@@ -418,13 +425,13 @@ class FilterStore:
                 INSERT INTO filter_sheets (
                     id, title, year, imdb, media_type, season, episode, version_label,
                     edition, author, notes, reference_time, reference_desc,
-                    segments_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    segments_json, anchor_srt, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 sheet_id, clean['title'], clean['year'], clean['imdb'], clean['media_type'],
                 clean['season'], clean['episode'], clean['version_label'], clean['edition'],
                 clean['author'], clean['notes'], clean['reference_time'], clean['reference_desc'],
-                json.dumps(clean['segments']), now, now,
+                json.dumps(clean['segments']), clean['anchor_srt'], now, now,
             ))
         return self.get(sheet_id)
 
@@ -432,21 +439,70 @@ class FilterStore:
         if not self.get(sheet_id):
             return None
         clean = validate_sheet(payload)
+        existing_anchors = self.get_sheet_anchors(sheet_id)
+        new_anchors = clean['anchor_srt'] if ('anchor_srt' in payload and payload.get('anchor_srt') is not None) else existing_anchors
+        if not new_anchors and existing_anchors and not payload.get('clear_anchors'):
+            new_anchors = existing_anchors
         now = time.time()
         with closing(self._connect()) as conn, conn:
             conn.execute('''
                 UPDATE filter_sheets SET
                     title=?, year=?, imdb=?, media_type=?, season=?, episode=?, version_label=?,
                     edition=?, author=?, notes=?, reference_time=?, reference_desc=?,
-                    segments_json=?, updated_at=?
+                    segments_json=?, anchor_srt=?, updated_at=?
                 WHERE id=?
             ''', (
                 clean['title'], clean['year'], clean['imdb'], clean['media_type'],
                 clean['season'], clean['episode'], clean['version_label'], clean['edition'],
                 clean['author'], clean['notes'], clean['reference_time'], clean['reference_desc'],
-                json.dumps(clean['segments']), now, sheet_id,
+                json.dumps(clean['segments']), new_anchors, now, sheet_id,
             ))
         return self.get(sheet_id)
+
+    def get_sheet_anchors(self, sheet_id):
+        if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(sheet_id or '')):
+            return ''
+        with closing(self._connect()) as conn:
+            row = conn.execute('SELECT anchor_srt FROM filter_sheets WHERE id = ?', (sheet_id,)).fetchone()
+        return str(row['anchor_srt'] or '') if row else ''
+
+    def set_sheet_anchors(self, sheet_id, anchor_srt):
+        if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(sheet_id or '')):
+            return False
+        text = str(anchor_srt or '')[:262144]
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(
+                'UPDATE filter_sheets SET anchor_srt = ?, updated_at = ? WHERE id = ?',
+                (text, time.time(), sheet_id),
+            )
+            return cur.rowcount > 0
+
+    def find_guide_anchors(self, imdb, media_type='movie', season=None, episode=None):
+        """Look up saved anchorSrt from the latest matching Content Guide for this title."""
+        imdb_clean = str(imdb or '').strip().lower()
+        if not re.fullmatch(r'tt\d{7,10}', imdb_clean):
+            return ''
+        mtype = 'episode' if str(media_type or '').lower() == 'episode' else 'movie'
+        with closing(self._connect()) as conn:
+            if mtype == 'episode' and season is not None and episode is not None:
+                rows = conn.execute(
+                    'SELECT guide_json FROM content_guides WHERE LOWER(imdb) = ? AND media_type = ? AND season_number = ? AND episode_number = ? ORDER BY updated_at DESC LIMIT 3',
+                    (imdb_clean, mtype, int(season), int(episode)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    'SELECT guide_json FROM content_guides WHERE LOWER(imdb) = ? AND media_type = ? ORDER BY updated_at DESC LIMIT 3',
+                    (imdb_clean, mtype),
+                ).fetchall()
+        for r in rows:
+            try:
+                g = json.loads(r['guide_json'])
+                srt = str(g.get('anchorSrt') or '').strip()
+                if srt and '-->' in srt:
+                    return srt
+            except Exception:
+                continue
+        return ''
 
     def delete(self, sheet_id):
         if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(sheet_id or '')):

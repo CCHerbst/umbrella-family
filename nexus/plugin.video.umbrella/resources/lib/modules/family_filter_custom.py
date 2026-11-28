@@ -155,6 +155,7 @@ def _parse_summary_row(row, imdb, media_type, season=None, episode=None):
         'max_intensity': _clean_display(row.get('max_intensity') or '', 20).lower(),
         'min_intensity': _clean_display(row.get('min_intensity') or '', 20).lower(),
         'has_reference': bool(row.get('has_reference') or ref_time is not None),
+        'has_anchors': bool(row.get('has_anchors')),
         'reference_time': ref_time,
         'reference_desc': _clean_display(row.get('reference_desc') or '', 120),
         'sample_scenes': sample_scenes,
@@ -240,6 +241,18 @@ def check_custom_availability(base_url, cache_path, media_type, imdb, season=Non
     return (state, items)
 
 
+def fetch_custom_anchors(base_url, filter_id, request=None, timeout=(3.5, 8.0)):
+    """Fetch compact source dialogue anchor SRT from CleanCut Studio for automatic stream alignment."""
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(filter_id or '')):
+        return ''
+    try:
+        raw = _read_bounded(base_url, '/api/filters/%s/anchors' % filter_id, request=request, timeout=timeout)
+        text = raw.decode('utf-8-sig', 'replace').strip()
+        return text if '-->' in text else ''
+    except Exception:
+        return ''
+
+
 def fetch_custom_mcf(base_url, filter_id, media_type, imdb, season=None, episode=None, episode_imdb='', request=None):
     """Download a standard MCF 1.1.0 filter file from the user's Filter Studio server."""
     if not re.fullmatch(r'[a-zA-Z0-9_-]{4,64}', str(filter_id or '')):
@@ -284,7 +297,15 @@ def browse_custom(base_url, player, control, request=None, prefetched_items=None
 
     progress.create('CleanCut', 'Downloading CleanCut filter...')
     try:
-        return fetch_custom_mcf(server, chosen['id'], player.media_type, player.imdb,
+        data = fetch_custom_mcf(server, chosen['id'], player.media_type, player.imdb,
                                 season, episode, episode_imdb, request=request)
     finally:
         progress.close()
+    meta_out = data['metadata']
+    meta_out['custom_filter_id'] = chosen['id']
+    meta_out['custom_server'] = server
+    meta_out['has_anchors'] = bool(chosen.get('has_anchors'))
+    meta_out['_cleancut_reviewed'] = bool(chosen.get('_picker_reviewed'))
+    meta_out['_cleancut_open_timing'] = (chosen.get('_picker_action') == 'timing')
+    meta_out['_anchor_fetcher'] = lambda: fetch_custom_anchors(server, chosen['id'], request=request)
+    return data

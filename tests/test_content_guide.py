@@ -705,6 +705,61 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         code, after_all = self._req('GET', '/api/filters?imdb=tt7777777&type=movie')
         self.assertEqual(after_all['filters'], [])
 
+    def test_guide_default_actions_skip_visual_mute_language_override_and_anchors(self):
+        # Generate a guide with both visual and language rows + subtitles -> verify default actions & anchorSrt
+        code, submitted = self._req('POST', '/api/guides/generate', {
+            'title': 'Titanic', 'releaseYear': 1997, 'mediaId': 'tt0120338', 'mediaType': 'movie',
+            'edition': 'Theatrical', 'runtimeSeconds': 11694, 'runSecondPassReview': False,
+            'useJev': False, 'useWebSearch': True, 'forceRefresh': True, 'fetchSubtitles': False,
+            'evidenceAssets': [
+                {'kind': 'subtitle', 'title': 'Verified Blu-ray SRT', 'text': SAMPLE_SRT_MIXED, 'verifiedEdition': True},
+            ],
+        })
+        self.assertEqual(code, 202)
+        guide = None
+        for _ in range(50):
+            _, poll = self._req('GET', '/api/jobs/' + submitted['job']['id'])
+            if poll['job']['status'] in ('ready', 'partial', 'failed'):
+                guide = poll.get('guide')
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(guide)
+        gid = guide['id']
+        self.assertIn('-->', guide.get('anchorSrt') or '')
+
+        visual_rows = [r for r in guide['rows'] if not r.get('isLanguageEvent')]
+        lang_rows = [r for r in guide['rows'] if r.get('isLanguageEvent')]
+        self.assertTrue(visual_rows)
+        self.assertTrue(lang_rows)
+        for vr in visual_rows:
+            self.assertEqual(vr['action'], 'skip')
+        for lr in lang_rows:
+            self.assertEqual(lr['action'], 'mute')
+
+        # Override one visual row to 'mute' -> persists and carries into published Kodi filter sheet!
+        target_vr = next(r for r in visual_rows if r.get('startSeconds') is not None)
+        code, updated_g = self._req('PUT', '/api/guides/%s/events/%s' % (gid, target_vr['id']), {
+            'action': 'mute',
+            'timingStatus': 'verified',
+            'reviewStatus': 'reviewed',
+        })
+        self.assertEqual(code, 200)
+        upd_row = next(r for r in updated_g['rows'] if r['id'] == target_vr['id'])
+        self.assertEqual(upd_row['action'], 'mute')
+
+        code, sheet = self._req('POST', '/api/guides/%s/publish-filter' % gid, {
+            'version_label': 'Action Test', 'include_approximate': True,
+        })
+        self.assertIn(code, (200, 201))
+        self.assertTrue(sheet['has_anchors'])
+        seg_match = [s for s in sheet['segments'] if int(s['start']) == int(target_vr['startSeconds'])]
+        self.assertTrue(seg_match)
+        self.assertEqual(seg_match[0]['action'], 'mute')
+        # Verify /api/filters/<id>/anchors serves the saved guide dialogue anchors
+        code, anchors_txt = self._req('GET', '/api/filters/%s/anchors' % sheet['id'])
+        self.assertEqual(code, 200)
+        self.assertIn('-->', anchors_txt)
+
 
 class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
     def test_search_parental_guides_omits_response_format_and_falls_back_to_online_and_prose(self):

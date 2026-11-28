@@ -201,18 +201,18 @@
                 <autoscroll delay="5000" time="1800" repeat="10000">true</autoscroll>
                 <label>$INFO[Window().Property(family.picker.sel_details)]</label>
             </control>
-            <!-- Footer divider and action buttons -->
+            <!-- Footer divider, inline notice, and action buttons -->
             <control type="image">
                 <left>132</left><top>862</top><width>1656</width><height>1</height>
                 <texture border="0" colordiffuse="1EFFFFFF">common/umbwhite.png</texture>
             </control>
             <control type="label">
-                <left>132</left><top>896</top><width>620</width><height>44</height>
+                <left>132</left><top>870</top><width>1656</width><height>26</height>
                 <font>font12</font><textcolor>FF94A3B8</textcolor><aligny>center</aligny>
                 <label>$INFO[Window().Property(family.picker.footer_hint)]</label>
             </control>
             <control type="button" id="100">
-                <left>772</left><top>888</top><width>376</width><height>58</height>
+                <left>132</left><top>906</top><width>520</width><height>58</height>
                 <font>font13</font><label>$INFO[Window().Property(family.picker.watch_label)]</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
                 <textcolor>FFBFDBFE</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
                 <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
@@ -220,20 +220,28 @@
                 <onleft>200</onleft><onright>101</onright><onup>200</onup><ondown>200</ondown>
             </control>
             <control type="button" id="101">
-                <left>1168</left><top>888</top><width>360</width><height>58</height>
+                <left>672</left><top>906</top><width>420</width><height>58</height>
                 <font>font13</font><label>$INFO[Window().Property(family.picker.compare_label)]</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
                 <textcolor>FFE2E8F0</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
                 <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
                 <texturenofocus border="16" colordiffuse="1C3B82F6">common/umbdialog.png</texturenofocus>
-                <onleft>100</onleft><onright>102</onright><onup>200</onup><ondown>200</ondown>
+                <onleft>100</onleft><onright>103</onright><onup>200</onup><ondown>200</ondown>
+            </control>
+            <control type="button" id="103">
+                <left>1112</left><top>906</top><width>360</width><height>58</height>
+                <font>font13</font><label>Timing tools</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
+                <textcolor>FFCBD5E1</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
+                <texturefocus border="16" colordiffuse="FF2563EB">common/umbdialog.png</texturefocus>
+                <texturenofocus border="16" colordiffuse="14FFFFFF">common/umbdialog.png</texturenofocus>
+                <onleft>101</onleft><onright>102</onright><onup>200</onup><ondown>200</ondown>
             </control>
             <control type="button" id="102">
-                <left>1548</left><top>888</top><width>240</width><height>58</height>
+                <left>1492</left><top>906</top><width>296</width><height>58</height>
                 <font>font13</font><label>Back</label><align>center</align><aligny>center</aligny><textoffsetx>12</textoffsetx>
                 <textcolor>FFFCA5A5</textcolor><focusedcolor>FFFFFFFF</focusedcolor><disabledcolor>FF475569</disabledcolor>
                 <texturefocus border="16" colordiffuse="FFDC2626">common/umbdialog.png</texturefocus>
                 <texturenofocus border="16" colordiffuse="18F87171">common/umbdialog.png</texturenofocus>
-                <onleft>101</onleft><onright>200</onright><onup>200</onup><ondown>200</ondown>
+                <onleft>103</onleft><onright>200</onright><onup>200</onup><ondown>200</ondown>
             </control>
         </control>
     </controls>

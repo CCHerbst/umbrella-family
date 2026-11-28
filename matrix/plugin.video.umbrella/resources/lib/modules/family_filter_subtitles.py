@@ -275,7 +275,7 @@ class Client:
         params = search_parameters(expected, language)
         return candidates(self.api('GET', 'subtitles', params=params), expected, language, release)
 
-    def download(self, candidate, words):
+    def download_srt(self, candidate):
         file_id = candidate['file_id']
         if type(file_id) is not int or file_id <= 0:
             raise FilterError('Invalid subtitle file selection')
@@ -290,16 +290,20 @@ class Client:
                     text = body.decode('utf-8-sig')
                 except UnicodeError:
                     raise FilterError('Downloaded subtitles are not UTF-8 text') from None
-                parsed = subtitle_mutes(text, words)
-                parsed['metadata'].update(candidate['metadata'])
-                parsed['metadata']['fingerprint'] = hashlib.sha256(body).hexdigest()
-                parsed['raw_text'] = text
-                parsed['source'] = 'OpenSubtitles word silencing'
-                return parsed
+                return text, body
             if not redirect or attempt == 2:
                 raise FilterError('Subtitle download redirect limit reached')
             url = safe_url(urljoin(url, redirect), DOWNLOAD_HOSTS)
         raise FilterError('Subtitle download failed')
+
+    def download(self, candidate, words):
+        text, body = self.download_srt(candidate)
+        parsed = subtitle_mutes(text, words)
+        parsed['metadata'].update(candidate['metadata'])
+        parsed['metadata']['fingerprint'] = hashlib.sha256(body).hexdigest()
+        parsed['raw_text'] = text
+        parsed['source'] = 'OpenSubtitles word silencing'
+        return parsed
 
 
 def retrieve(player, stream_url, control, stream_info=None):
@@ -565,7 +569,7 @@ class PublicClient:
             raise FilterError('Public caption catalog returned invalid JSON') from None
         return public_candidates(payload, expected, language, release, stream_fps=stream_fps)
 
-    def download(self, candidate, words):
+    def download_srt(self, candidate):
         file_id = candidate['file_id']
         if type(file_id) is not int or file_id <= 0:
             raise FilterError('Invalid caption selection')
@@ -575,13 +579,90 @@ class PublicClient:
             text = body.decode('utf-8-sig')
         except UnicodeError:
             text = body.decode('cp1252', 'replace')
-        cleaned_srt = _clean_public_srt(text)
+        return _clean_public_srt(text), body
+
+    def download(self, candidate, words):
+        cleaned_srt, body = self.download_srt(candidate)
         parsed = subtitle_mutes(cleaned_srt, words)
         parsed['metadata'].update(candidate['metadata'])
         parsed['metadata']['fingerprint'] = hashlib.sha256(body).hexdigest()
         parsed['raw_text'] = cleaned_srt
         parsed['source'] = 'Auto-CC public subtitles'
         return parsed
+
+
+def fetch_auto_stream_srt(player, stream_url, control, stream_info=None, request=None, cancelled=None):
+    """Non-interactive subtitle lookup strictly for automatic CleanCut timing alignment.
+
+    Prefers binary file-hash matches ([HASH MATCH]); falls back to high-similarity
+    release/FPS matches only. Returns (srt_text, source_label) or (None, None).
+    """
+    try:
+        meta = getattr(player, 'meta', None)
+        episode_imdb = meta.get('episode_imdb', '') if isinstance(meta, dict) else ''
+        expected = identity(player.media_type, player.imdb, getattr(player, 'season', None),
+                            getattr(player, 'episode', None), episode_imdb)
+        language = language_code(control.setting('family.subtitle_language') or 'en')
+    except Exception:
+        return None, None
+
+    release = unquote(os.path.basename(urlsplit(stream_url.split('|', 1)[0]).path))[:250]
+    moviehash = stream_info.get('moviehash') if isinstance(stream_info, dict) else None
+    video_size = stream_info.get('size') if isinstance(stream_info, dict) else None
+    stream_fps = stream_info.get('fps') if isinstance(stream_info, dict) else None
+    cancel_fn = cancelled or (lambda: control.monitor.abortRequested())
+    version = str(control.getUmbrellaVersion() or '1.0')
+
+    # 1. Official OpenSubtitles REST API when credentials are configured
+    has_os_creds = all(str(control.setting(k) or '').strip() for k in (
+        'family.subtitle_api_key', 'opensubsusername', 'opensubspassword'))
+    if has_os_creds:
+        client = None
+        try:
+            client = Client(control.setting('family.subtitle_api_key'), control.setting('opensubsusername'),
+                            control.setting('opensubspassword'), version,
+                            request=request, cancelled=cancel_fn, wait=control.monitor.waitForAbort)
+            rows = client.search(expected, language, release, moviehash=moviehash) if moviehash else client.search(expected, language, release)
+            chosen = next((r for r in rows if r.get('hash_match')), None)
+            label = 'Hash-matched captions'
+            if chosen is None and rows and rows[0].get('score', 0.0) >= 0.60:
+                chosen = rows[0]
+                label = 'Release-matched captions'
+            if chosen is not None:
+                srt_text, _ = client.download_srt(chosen)
+                if srt_text and '-->' in srt_text:
+                    return srt_text, label
+        except Exception:
+            pass
+        finally:
+            if client is not None:
+                client.close()
+
+    # 2. Zero-account Public OpenSubtitles v3 catalog (prefers binary [HASH MATCH])
+    pclient = None
+    try:
+        pclient = PublicClient(version, request=request, cancelled=cancel_fn, wait=control.monitor.waitForAbort)
+        rows = pclient.search(expected, language, release, moviehash=moviehash,
+                              video_size=video_size, stream_fps=stream_fps)
+        chosen = next((r for r in rows if r.get('hash_match')), None)
+        label = 'Hash-matched captions'
+        if chosen is None and rows:
+            for r in rows:
+                if r.get('score', 0.0) >= 0.60 and (not stream_fps or not r.get('fps') or r.get('fps_match')):
+                    chosen = r
+                    label = 'Release-matched captions'
+                    break
+        if chosen is not None:
+            srt_text, _ = pclient.download_srt(chosen)
+            if srt_text and '-->' in srt_text:
+                return srt_text, label
+    except Exception:
+        pass
+    finally:
+        if pclient is not None:
+            pclient.close()
+
+    return None, None
 
 
 def retrieve_public(player, stream_url, control, stream_info=None):

@@ -126,15 +126,20 @@ def align_reference(reference):
     return alignment_offset(reference['time'], actual)
 
 
-def align_filter_with_subtitles(player, url, stream_info=None, existing_target_srt=None):
+def align_filter_with_subtitles(player, url, stream_info=None, existing_target_srt=None, source_srt_hint=None):
     """Align any scene filter across versions/editions using source & target SRT/VTT files."""
     from resources.lib.modules.family_filter_sync import align_subtitles
-    src_file = control.dialog.browseSingle(
-        1, 'Choose subtitle matching the FILTER edition (SRT / VTT)', 'files', '.srt|.vtt',
-        defaultt=control.setting('family.folder'))
-    if not src_file:
-        raise FilterError('Subtitle alignment cancelled')
-    src_text = read_file(src_file)
+    src_text = None
+    if source_srt_hint and '-->' in str(source_srt_hint):
+        if control.dialog.yesno(HEADING, 'Use CleanCut\'s saved dialogue timing anchors as the filter reference timeline?'):
+            src_text = source_srt_hint
+    if not src_text:
+        src_file = control.dialog.browseSingle(
+            1, 'Choose subtitle matching the FILTER edition (SRT / VTT)', 'files', '.srt|.vtt',
+            defaultt=control.setting('family.folder'))
+        if not src_file:
+            raise FilterError('Subtitle alignment cancelled')
+        src_text = read_file(src_file)
     dst_text = None
     if existing_target_srt:
         if control.dialog.yesno(HEADING, 'Use the subtitles already loaded for this stream as the target timeline?'):
@@ -154,6 +159,106 @@ def align_filter_with_subtitles(player, url, stream_info=None, existing_target_s
                 raise FilterError('Subtitle alignment cancelled')
             dst_text = read_file(dst_file)
     return align_subtitles(src_text, dst_text)
+
+
+def auto_align_cleancut(player, url, data, stream_info=None, stream_info_getter=None):
+    """Automatically align a CleanCut filter to the selected stream using dialogue anchors.
+
+    Returns (report_dict, updated_stream_info) or (None, stream_info). Never fails playback.
+    """
+    meta = data.get('metadata') if isinstance(data, dict) else {}
+    fetcher = meta.get('_anchor_fetcher') if isinstance(meta, dict) else None
+    if not callable(fetcher):
+        return None, stream_info
+
+    progress = control.progressDialog
+    progress.create('CleanCut', 'Smart-aligning filter timing to your video...')
+    try:
+        def _cancelled():
+            if control.monitor.abortRequested() is True:
+                return True
+            return bool(hasattr(progress, 'iscanceled') and progress.iscanceled() is True)
+
+        anchor_srt = fetcher()
+        if not anchor_srt or '-->' not in anchor_srt or _cancelled():
+            return None, stream_info
+
+        # Probe container / FPS / moviehash right before playback if not already probed
+        if stream_info is None and callable(stream_info_getter):
+            try:
+                stream_info = stream_info_getter()
+            except Exception:
+                stream_info = None
+        if _cancelled():
+            return None, stream_info
+
+        language = (control.setting('family.subtitle_language') or 'en').strip().lower()
+        path_lower = url.split('|', 1)[0].lower()
+        target_srt = None
+        target_source = None
+
+        # 1. Pure-Python embedded MP4 closed captions (exact stream timeline)
+        is_mp4 = (isinstance(stream_info, dict) and stream_info.get('container') == 'mp4') or path_lower.endswith(('.mp4', '.m4v'))
+        if is_mp4 and not _cancelled():
+            try:
+                from resources.lib.modules.family_filter_sync import extract_mp4_subtitles
+                mp4_cc = extract_mp4_subtitles(url, language=language)
+                if mp4_cc and mp4_cc.get('srt'):
+                    target_srt = mp4_cc['srt']
+                    target_source = 'Embedded MP4 CC'
+            except Exception:
+                pass
+
+        # 2. Embedded MKV/stream text CC via local ffmpeg or configured Align Server (exact stream timeline)
+        if not target_srt and _audio_sync_configured() and not _cancelled():
+            tracks = stream_info.get('subtitle_tracks') if isinstance(stream_info, dict) else None
+            text_codecs = ('S_TEXT/UTF8', 'S_TEXT/ASS', 'S_TEXT/SSA', 'S_TEXT/WEBVTT', 'tx3g', 'text')
+            has_text_track = (not tracks) or any(
+                any(tc.lower() in str(t.get('codec', '')).lower() for tc in text_codecs) for t in tracks
+            )
+            if has_text_track:
+                try:
+                    from resources.lib.modules.family_filter_audio import extract_embedded_subtitles
+                    extracted = extract_embedded_subtitles(
+                        url, language=language,
+                        server_url=(control.setting('family.align_server') or '').strip(),
+                        token=control.setting('family.align_token') or '',
+                    )
+                    if extracted and extracted.get('srt'):
+                        target_srt = extracted['srt']
+                        target_source = 'Embedded stream CC'
+                except Exception:
+                    pass
+
+        # 3. Automatic binary [HASH MATCH] or strong release-matched captions
+        if not target_srt and not _cancelled():
+            try:
+                from resources.lib.modules.family_filter_subtitles import fetch_auto_stream_srt
+                target_srt, target_source = fetch_auto_stream_srt(
+                    player, url, control, stream_info=stream_info, cancelled=_cancelled)
+            except Exception:
+                target_srt, target_source = None, None
+
+        if not target_srt or _cancelled():
+            return None, stream_info
+
+        from resources.lib.modules.family_filter_sync import align_subtitles
+        report = align_subtitles(anchor_srt, target_srt)
+        return {
+            'time_map': report['time_map'],
+            'summary': 'Auto-aligned (%s · %s)' % (target_source, report['summary']),
+            'short_summary': '%s · %s' % (target_source, report['summary']),
+            'unreviewed_gaps': report.get('unreviewed_gaps') or [],
+            'target_source': target_source,
+            'report': report,
+        }, stream_info
+    except Exception:
+        return None, stream_info
+    finally:
+        try:
+            progress.close()
+        except Exception:
+            pass
 
 
 def choose_fps_conversion(stream_info=None):
@@ -675,12 +780,35 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
                 if saved:
                     scene_offset, subtitle_offset = saved
                     break
+    auto_aligned_short = ''
     if saved_alignment and saved_alignment.get('status'):
         timing_status = 'Saved alignment (' + saved_alignment['status'] + ')'
     elif saved:
         timing_status = 'Saved offsets - alignment unverified'
     else:
         timing_status = 'Unchecked'
+
+    # Automatic Smart Time Alignment for CleanCut when no saved alignment exists yet
+    if (provider == 'custom_server' and saved_alignment is None and saved is None
+            and not metadata.get('_cleancut_open_timing')):
+        auto_result, stream_info = auto_align_cleancut(
+            player, url, data, stream_info=stream_info, stream_info_getter=stream_info_getter)
+        if stream_info and stream_info.get('fingerprint') and not media_key:
+            media_key = timing_key(url, identity_tuple, data, subtitles, media_fingerprint=stream_info['fingerprint'])
+        if auto_result:
+            scene_time_map = auto_result['time_map']
+            scene_offset = 0.0
+            timing_status = auto_result['summary']
+            auto_aligned_short = auto_result['short_summary']
+            alignment_warnings = [
+                'WARNING - UNREVIEWED EXTRA FOOTAGE: ~%.0fs added in your stream near %s-%s not in filter edition.' %
+                (delta, clock(g_start), clock(g_end))
+                for g_start, g_end, delta in auto_result.get('unreviewed_gaps', [])
+            ]
+
+    manual_adjusted = False
+    open_timing_now = bool(provider == 'custom_server' and metadata.get('_cleancut_open_timing'))
+    cleancut_reviewed = bool(provider == 'custom_server' and metadata.get('_cleancut_reviewed'))
     while True:
         offset = subtitle_offset if choice == 1 else scene_offset
         active_map = subtitle_time_map if choice == 1 else scene_time_map
@@ -802,13 +930,37 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
                     detail = '  |  ' + shown[:140]
                 summary.append('%s %s - %s (%.3f - %.3f seconds)%s' % (
                     action.upper(), clock(start), clock(end), start, end, detail))
-        control.dialog.textviewer('Review family filters', '\n'.join(summary))
-        decision = control.dialog.yesnocustom(HEADING,
-            ('PARENT AUDIT — UNFILTERED: scenes and words WILL play, including content your settings would block. '
-             'For an adult without children watching. Banners predict filtering; they do not protect playback. Start this one audit?' if audit else
-             'Use these filters for this release? Confirm their timing against your video. '
-             'This beta can briefly expose content during startup or seeking and is not a guaranteed child-safety control.'),
-            customlabel='Adjust timing', nolabel='Cancel', yeslabel='Start unfiltered audit' if audit else 'Use filters')
+        if open_timing_now:
+            open_timing_now = False
+            decision = 2
+        elif cleancut_reviewed and not audit and not manual_adjusted:
+            # User already reviewed CleanCut's split-pane details and clicked Watch.
+            # Skip redundant textviewer & generic confirmation unless extra footage was detected.
+            if alignment_warnings:
+                decision = control.dialog.yesnocustom(
+                    'CleanCut - Edition difference detected',
+                    '\n'.join(alignment_warnings) + '\n\nStart playback with auto-aligned CleanCut filters anyway?',
+                    customlabel='Adjust timing', nolabel='Cancel', yeslabel='Play anyway')
+            else:
+                decision = 1
+                toast_msg = (
+                    ('Auto-aligned (%s)' % auto_aligned_short)
+                    if auto_aligned_short else
+                    ('Saved timing applied' if (saved_alignment or saved) else
+                     'Ready · %d skips / %d mutes' % (len(timeline['skip']), len(timeline['mute'])))
+                )
+                try:
+                    control.notification(title='CleanCut', message=toast_msg)
+                except Exception:
+                    pass
+        else:
+            control.dialog.textviewer('Review family filters', '\n'.join(summary))
+            decision = control.dialog.yesnocustom(HEADING,
+                ('PARENT AUDIT — UNFILTERED: scenes and words WILL play, including content your settings would block. '
+                 'For an adult without children watching. Banners predict filtering; they do not protect playback. Start this one audit?' if audit else
+                 'Use these filters for this release? Confirm their timing against your video. '
+                 'This beta can briefly expose content during startup or seeking and is not a guaranteed child-safety control.'),
+                customlabel='Adjust timing', nolabel='Cancel', yeslabel='Start unfiltered audit' if audit else 'Use filters')
         if decision == 1:
             alignment = dict(reference=metadata.get('reference'), cache_path=cache_path, key=key, media_key=media_key,
                              scene_offset=scene_offset, subtitle_offset=subtitle_offset, data=data, padding=padding,
@@ -830,6 +982,7 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
         if decision != 2:
             raise BackToChooser('Filter review cancelled; playback was not started')
         # Never overwrite global defaults. Re-review every adjusted timeline.
+        manual_adjusted = True
         try:
             has_sub_text = bool(subtitles is not None and subtitles.get('raw_text'))
             show_tools = bool(metadata.get('reference') or saved or scene_time_map or subtitle_time_map or choice != 1 or
@@ -879,7 +1032,11 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
                     continue
                 if chosen == 'sub_align':
                     existing_srt = subtitles.get('raw_text') if isinstance(subtitles, dict) else None
-                    report = align_filter_with_subtitles(player, url, stream_info=stream_info, existing_target_srt=existing_srt)
+                    anchor_fetcher = metadata.get('_anchor_fetcher')
+                    src_hint = anchor_fetcher() if callable(anchor_fetcher) else None
+                    report = align_filter_with_subtitles(
+                        player, url, stream_info=stream_info,
+                        existing_target_srt=existing_srt, source_srt_hint=src_hint)
                     scene_time_map = report['time_map']
                     scene_offset = 0.0
                     timing_status = report['summary']
