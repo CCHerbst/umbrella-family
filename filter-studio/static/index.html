@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CleanCut Studio · AI Content Guides &amp; Filters</title>
-  <link rel="icon" href="/favicon.ico" sizes="any">
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -259,14 +259,68 @@
     .imdb-item:last-child { border-bottom: 0; }
     .imdb-item:hover { background: var(--accent-soft); }
 
-    /* Job Progress Stepper */
-    .stepper { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 14px 0 8px; }
+    /* Job Progress Stepper & Live Activity Indicator */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.45; }
+    }
+    .spinner {
+      display: inline-block; width: 13px; height: 13px; border-radius: 50%;
+      border: 2px solid currentColor; border-right-color: transparent;
+      animation: spin 0.72s linear infinite; vertical-align: -2px; flex-shrink: 0;
+    }
+    .job-progress-wrap {
+      margin: 14px 0 8px; padding: 12px 14px; border-radius: 11px;
+      border: 1px solid var(--border-strong); background: var(--surface-2);
+    }
+    .job-progress-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 9px; font-size: 12.5px;
+    }
+    .job-progress-status {
+      display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink);
+    }
+    .job-progress-detail { color: var(--muted); font-weight: 400; font-size: 12px; }
+    .job-elapsed {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+      font-weight: 600; color: var(--muted); padding: 2px 8px; border-radius: 999px;
+      background: var(--surface-3); border: 1px solid var(--border); white-space: nowrap;
+    }
+    .progress-track {
+      position: relative; height: 7px; border-radius: 999px; overflow: hidden;
+      background: var(--surface-3); margin-bottom: 11px;
+    }
+    .progress-fill {
+      height: 100%; width: 12%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--sky), var(--accent));
+      background-size: 200% 100%;
+      transition: width 450ms ease;
+    }
+    .progress-fill.running { animation: shimmer 1.6s linear infinite; }
+    .progress-fill.complete { background: var(--accent); animation: none; width: 100% !important; }
+    .progress-fill.error { background: var(--rose); animation: none; }
+    .stepper { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 0; }
     .step-item {
-      padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2);
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface);
       font-size: 12px; font-weight: 600; color: var(--dim); text-align: center;
+      transition: border-color 180ms, background 180ms, color 180ms;
     }
     .step-item.done { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-    .step-item.active { border-color: var(--sky); background: var(--sky-soft); color: var(--sky); }
+    .step-item.done::before { content: '✓'; font-weight: 800; font-size: 11px; }
+    .step-item.active {
+      border-color: var(--sky); background: var(--sky-soft); color: var(--sky);
+      box-shadow: 0 0 0 2px var(--sky-soft);
+    }
+    .step-item.active::before {
+      content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--sky);
+      animation: pulseDot 1.15s ease-in-out infinite; flex-shrink: 0;
+    }
 
     .alert {
       padding: 11px 14px; border-radius: 10px; font-size: 12.5px; margin-bottom: 14px;
@@ -422,7 +476,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <img class="brand-logo" src="/logo.png" alt="CleanCut Studio logo" width="34" height="34">
+      <img class="brand-logo" src="/logo.png?v=2" alt="CleanCut Studio logo" width="34" height="34">
       <span>CleanCut Studio <span class="brand-sub">by Umbrella Family</span></span>
     </div>
 
@@ -584,12 +638,25 @@
           <span id="g-job-status-text" style="font-size:12.5px;color:var(--muted);"></span>
         </div>
 
-        <div class="stepper hidden" id="g-stepper">
-          <div class="step-item" data-step="identifying_title">1. Identifying title</div>
-          <div class="step-item" data-step="gathering_evidence">2. Gathering evidence</div>
-          <div class="step-item" data-step="analyzing_scenes">3. Analyzing scenes</div>
-          <div class="step-item" data-step="checking_results">4. Checking results</div>
-          <div class="step-item" data-step="ready">5. Ready</div>
+        <div class="job-progress-wrap hidden" id="g-progress-wrap">
+          <div class="job-progress-head">
+            <div class="job-progress-status">
+              <span class="spinner" id="g-progress-spinner"></span>
+              <span id="g-progress-label">Starting…</span>
+              <span class="job-progress-detail" id="g-progress-detail"></span>
+            </div>
+            <span class="job-elapsed" id="g-elapsed">00:00</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill running" id="g-progress-fill"></div>
+          </div>
+          <div class="stepper" id="g-stepper">
+            <div class="step-item" data-step="identifying_title">1. Identifying title</div>
+            <div class="step-item" data-step="gathering_evidence">2. Gathering evidence</div>
+            <div class="step-item" data-step="analyzing_scenes">3. Analyzing scenes</div>
+            <div class="step-item" data-step="checking_results">4. Checking results</div>
+            <div class="step-item" data-step="ready">5. Ready</div>
+          </div>
         </div>
 
         <div class="alert alert-amber hidden" id="g-ambiguous-box"></div>
@@ -1559,15 +1626,64 @@
     $('g-resolve-btn').addEventListener('click', resolveGuideTitle);
     document.addEventListener('click', e => { if (!e.target.closest('.imdb-wrap')) { $('g-imdb-dropdown').classList.remove('open'); $('imdb-dropdown').classList.remove('open'); } });
 
-    // Async Job Runner UI
-    function updateStepper(stage) {
-      $('g-stepper').classList.remove('hidden');
+    // Async Job Runner UI (animated progress bar, live elapsed timer, stage details)
+    const STAGE_META = {
+      queued: { pct: 10, label: 'Queued', detail: 'Preparing generation pipeline…' },
+      identifying_title: { pct: 18, label: 'Identifying title', detail: 'Matching canonical IMDb/TMDB metadata & runtime…' },
+      gathering_evidence: { pct: 40, label: 'Gathering evidence', detail: 'Fetching public subtitles & web parental guides…' },
+      analyzing_scenes: { pct: 70, label: 'Analyzing scenes & language', detail: 'Scanning dialogue cues & extracting visual scenes with AI…' },
+      checking_results: { pct: 90, label: 'Checking results', detail: 'Running independent evidence & timing audit…' },
+      ready: { pct: 100, label: 'Content Guide ready', detail: '' },
+      partial: { pct: 100, label: 'Ready (partial coverage)', detail: 'See coverage notes below.' },
+    };
+    let jobStartedAt = 0;
+    let elapsedTimer = null;
+
+    function fmtElapsed(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      const m = Math.floor(s / 60), r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+
+    function startElapsedClock() {
+      clearInterval(elapsedTimer);
+      jobStartedAt = Date.now();
+      $('g-elapsed').textContent = '00:00';
+      elapsedTimer = setInterval(() => {
+        $('g-elapsed').textContent = fmtElapsed(Date.now() - jobStartedAt);
+      }, 500);
+    }
+
+    function stopElapsedClock() {
+      clearInterval(elapsedTimer);
+      elapsedTimer = null;
+      if (jobStartedAt) $('g-elapsed').textContent = fmtElapsed(Date.now() - jobStartedAt);
+    }
+
+    function updateStepper(stage, customLabel = null, isError = false) {
+      $('g-progress-wrap').classList.remove('hidden');
+      const isDone = stage === 'ready' || stage === 'partial';
+      const meta = STAGE_META[stage] || { pct: 25, label: customLabel || stage, detail: '' };
+      $('g-progress-label').textContent = customLabel || meta.label;
+      $('g-progress-detail').textContent = meta.detail ? `— ${meta.detail}` : '';
+      $('g-progress-spinner').classList.toggle('hidden', isDone || isError);
+      const fill = $('g-progress-fill');
+      fill.classList.remove('running', 'complete', 'error');
+      if (isError) {
+        fill.classList.add('error');
+      } else if (isDone) {
+        fill.classList.add('complete');
+        fill.style.width = '100%';
+      } else {
+        fill.classList.add('running');
+        fill.style.width = `${meta.pct}%`;
+      }
       const curIdx = STEP_ORDER.indexOf(stage === 'partial' ? 'ready' : stage);
       document.querySelectorAll('#g-stepper .step-item').forEach(el => {
         const idx = STEP_ORDER.indexOf(el.dataset.step);
         el.classList.remove('done', 'active');
         if (curIdx >= 0 && idx < curIdx) el.classList.add('done');
-        else if (idx === curIdx) el.classList.add(stage === 'ready' || stage === 'partial' ? 'done' : 'active');
+        else if (idx === curIdx) el.classList.add(isDone ? 'done' : 'active');
       });
     }
 
@@ -1610,14 +1726,20 @@
       if (assets.length) req.evidenceAssets = assets;
 
       try {
-        $('g-generate-btn').disabled = true;
+        const genBtn = $('g-generate-btn');
+        genBtn.disabled = true;
+        genBtn.innerHTML = '<span class="spinner"></span> Generating…';
+        const refBtn = $('gd-refresh-btn');
+        if (refBtn) { refBtn.disabled = true; refBtn.innerHTML = '<span class="spinner"></span> Regenerating…'; }
         $('g-cancel-btn').classList.remove('hidden');
+        startElapsedClock();
         updateStepper('identifying_title');
-        $('g-job-status-text').textContent = 'Starting generation job…';
+        $('g-job-status-text').textContent = '';
+        $('g-progress-wrap').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         const res = await api('/api/guides/generate', { method: 'POST', body: JSON.stringify(req) });
         if (res.cached && res.guide) {
           finishJobUi();
-          updateStepper('ready');
+          updateStepper('ready', 'Loaded from cache');
           currentGuide = res.guide;
           renderGuideDetail();
           await refreshGuides(res.guide.id);
@@ -1628,6 +1750,7 @@
         pollJob(activeJobId);
       } catch (e) {
         finishJobUi();
+        updateStepper('identifying_title', 'Request failed', true);
         $('g-error-box').textContent = e.message;
         $('g-error-box').classList.remove('hidden');
       }
@@ -1635,8 +1758,13 @@
 
     function finishJobUi() {
       clearTimeout(jobPollTimer);
+      stopElapsedClock();
       activeJobId = null;
-      $('g-generate-btn').disabled = false;
+      const genBtn = $('g-generate-btn');
+      genBtn.disabled = false;
+      genBtn.textContent = 'Generate Content Guide';
+      const refBtn = $('gd-refresh-btn');
+      if (refBtn) { refBtn.disabled = false; refBtn.textContent = 'Regenerate'; }
       $('g-cancel-btn').classList.add('hidden');
     }
 
@@ -1644,12 +1772,13 @@
       try {
         const res = await api('/api/jobs/' + jobId);
         const job = res.job;
-        $('g-job-status-text').textContent = job.stageLabel || job.status;
-        if (STEP_ORDER.includes(job.stage) || job.stage === 'partial') updateStepper(job.stage);
+        if (STEP_ORDER.includes(job.stage) || job.stage === 'partial' || job.stage === 'queued') {
+          updateStepper(job.stage, job.stageLabel || null);
+        }
 
         if (job.status === 'ready' || job.status === 'partial') {
           finishJobUi();
-          updateStepper('ready');
+          updateStepper(job.status, job.status === 'partial' ? 'Ready (partial coverage)' : 'Content Guide ready');
           if (res.guide) {
             currentGuide = res.guide;
             renderGuideDetail();
@@ -1660,6 +1789,7 @@
         }
         if (job.status === 'ambiguous') {
           finishJobUi();
+          updateStepper('identifying_title', 'Disambiguation needed', true);
           const box = $('g-ambiguous-box');
           box.innerHTML = `<strong>${esc(job.errorMessage || 'Ambiguous title')}</strong><div class="toolbar" style="margin-top:8px;">` +
             (job.candidates || []).map(c =>
@@ -1676,13 +1806,15 @@
         }
         if (job.status === 'failed' || job.status === 'cancelled') {
           finishJobUi();
+          updateStepper(job.stage || 'identifying_title', job.status === 'cancelled' ? 'Cancelled' : 'Generation failed', true);
           $('g-error-box').textContent = `[${job.errorCode || job.status}] ${job.errorMessage || 'Generation did not complete.'}`;
           $('g-error-box').classList.remove('hidden');
           return;
         }
-        jobPollTimer = setTimeout(() => pollJob(jobId), 1100);
+        jobPollTimer = setTimeout(() => pollJob(jobId), 900);
       } catch (e) {
         finishJobUi();
+        updateStepper('identifying_title', 'Connection interrupted', true);
         $('g-error-box').textContent = e.message;
         $('g-error-box').classList.remove('hidden');
       }
@@ -1693,7 +1825,7 @@
       if (!activeJobId) return;
       await api(`/api/jobs/${activeJobId}/cancel`, { method: 'POST', body: '{}' });
       finishJobUi();
-      $('g-job-status-text').textContent = 'Cancelled';
+      updateStepper('identifying_title', 'Cancelled', true);
       toast('Generation cancelled');
     });
     $('g-new-btn').addEventListener('click', () => {
