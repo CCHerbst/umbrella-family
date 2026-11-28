@@ -292,20 +292,61 @@ def _srt_clock(seconds):
     return '%02d:%02d:%02d,%03d' % (hours, minutes, secs, ms)
 
 
-def sanitize_subtitles(text, words, mode='hide', offset=0.0, time_map=None):
-    """Build a sanitized SRT file hiding matched cues or masking blocked words with ****.
+CLEANCUT_CC_EXTRA_WORDS = (
+    'fuck', 'fucks', 'fucked', 'fucker', 'fuckers', 'fucking', 'fuckin',
+    'motherfucker', 'motherfuckers', 'motherfucking', 'clusterfuck', 'what the fuck',
+    'shit', 'shits', 'shitty', 'shitting', 'shitted', 'bullshit', 'horseshit', 'dipshit',
+    'shithead', 'shitheads', 'apeshit', 'batshit', 'chickenshit', 'jackshit',
+    'bitch', 'bitches', 'bitching', 'bitched', 'bitchy', 'son of a bitch',
+    'bastard', 'bastards', 'asshole', 'assholes', 'arsehole', 'arseholes',
+    'ass', 'asses', 'arse', 'jackass', 'dumbass', 'badass', 'smartass', 'kiss my ass',
+    'damn', 'damned', 'damning', 'dammit', 'damnit', 'goddamn', 'goddamned', 'goddamnit', 'goddammit',
+    'hell', 'hells', 'hellhole', 'what the hell', 'go to hell',
+    'jesus christ', 'jesus', 'christ almighty', 'christ',
+    'oh my god', 'my god', "for god's sake", "god's sake", 'god almighty', 'god',
+    'oh lord', 'good lord', 'lord',
+    'piss', 'pissed', 'pissing', 'crap', 'crappy',
+    'whore', 'whores', 'whoring', 'slut', 'sluts', 'skank', 'tramp',
+    'prick', 'pricks', 'dick', 'dicks', 'dickhead', 'cock', 'cocks', 'pussy', 'cunt', 'cunts',
+    'tits', 'titties', 'boobs', 'screw you', 'screwed', 'suck', 'sucks', 'sucking',
+    'bloody', 'bugger', 'bollocks', 'wanker', 'twat', 'douche', 'douchebag',
+    'retard', 'retarded', 'fag', 'faggot',
+)
 
-    Applies the exact same literal word-boundary matching and timing map as
-    subtitle_mutes/compile_timeline so captions stay aligned and never flash
-    uncensored words on screen.
+
+def _mask_match_text(match, match_length=False):
+    if not match_length:
+        return '****'
+    return re.sub(r'\S', '*', match.group(0))
+
+
+def _overlaps_any(start, end, ranges):
+    for r_start, r_end in ranges:
+        if start < r_end and end > r_start:
+            return True
+    return False
+
+
+def sanitize_subtitles(text, words, mode='hide', offset=0.0, time_map=None, mute_ranges=None, match_length=False):
+    """Build a sanitized SRT file hiding matched cues or masking blocked words with asterisks.
+
+    Applies literal word-boundary matching and timing map so captions stay aligned
+    and never flash uncensored words on screen. When mute_ranges is supplied
+    (CleanCut mode), only cues overlapping an active mute interval are censored so
+    CleanCut profile toggles control both audio muting and CC masking while leaving
+    reverent dialogue outside muted ranges untouched.
     """
     if mode not in ('hide', 'mask'):
         raise FilterError('Unsupported CC sanitization mode')
     if len(text.encode('utf-8')) > MAX_BYTES:
         raise FilterError('Subtitle file exceeds 2 MiB')
     offset = number(offset, -3600, 3600)
-    vocabulary = subtitle_vocabulary(words)
-    ordered = sorted(set(vocabulary), key=len, reverse=True)
+    if mute_ranges is not None:
+        base_vocab = subtitle_vocabulary(words) if str(words or '').strip() else []
+        ordered = sorted(set(base_vocab) | set(CLEANCUT_CC_EXTRA_WORDS), key=len, reverse=True)
+    else:
+        vocabulary = subtitle_vocabulary(words)
+        ordered = sorted(set(vocabulary), key=len, reverse=True)
     pattern = re.compile(r'(?i)(?<!\w)(?:' + '|'.join(re.escape(word) for word in ordered) + r')(?!\w)')
     from html import unescape
     cleaned = text.lstrip('\ufeff').replace('\r\n', '\n').strip()
@@ -345,19 +386,40 @@ def sanitize_subtitles(text, words, mode='hide', offset=0.0, time_map=None):
         if not display_lines:
             continue
         norm_joined = ' '.join(unicodedata.normalize('NFKC', ' '.join(display_lines)).casefold().split())
-        if pattern.search(norm_joined):
+        if mute_ranges is not None:
+            if _overlaps_any(max(0.0, start), end, mute_ranges):
+                if mode == 'hide':
+                    hidden_cues += 1
+                    continue
+                masked_cues += 1
+                if pattern.search(norm_joined):
+                    sanitized_lines = [
+                        pattern.sub(lambda m: _mask_match_text(m, match_length), unicodedata.normalize('NFKC', line))
+                        for line in display_lines
+                    ]
+                    rejoined_norm = ' '.join(' '.join(sanitized_lines).casefold().split())
+                    if pattern.search(rejoined_norm):
+                        sanitized_lines = [
+                            pattern.sub(lambda m: _mask_match_text(m, match_length), ' '.join(sanitized_lines))
+                        ]
+                    display_lines = sanitized_lines
+                else:
+                    display_lines = ['*******']
+        elif pattern.search(norm_joined):
             if mode == 'hide':
                 hidden_cues += 1
                 continue
             masked_cues += 1
             sanitized_lines = [
-                pattern.sub('****', unicodedata.normalize('NFKC', line))
+                pattern.sub(lambda m: _mask_match_text(m, match_length), unicodedata.normalize('NFKC', line))
                 for line in display_lines
             ]
             # Handle multi-line phrase splits across caption line breaks cleanly.
             rejoined_norm = ' '.join(' '.join(sanitized_lines).casefold().split())
             if pattern.search(rejoined_norm):
-                sanitized_lines = [pattern.sub('****', ' '.join(sanitized_lines))]
+                sanitized_lines = [
+                    pattern.sub(lambda m: _mask_match_text(m, match_length), ' '.join(sanitized_lines))
+                ]
             display_lines = sanitized_lines
         out_blocks.append('%d\n%s --> %s\n%s' % (
             len(out_blocks) + 1, _srt_clock(max(0.0, start)), _srt_clock(end), '\n'.join(display_lines)))

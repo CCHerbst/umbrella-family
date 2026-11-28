@@ -189,6 +189,28 @@ class SanitizeSubtitlesTests(unittest.TestCase):
         self.assertEqual(res['kept_cues'], 1)
         self.assertIn('00:01:35,000 --> 00:01:37,000\nKeep me', res['srt'])
 
+    def test_cleancut_mute_ranges_length_matched_asterisk_masking(self):
+        srt = (
+            '1\n00:03:18,000 --> 00:03:20,000\nYou are so full of shit, boss.\n\n'
+            '2\n00:04:10,000 --> 00:04:13,000\nWe had enough of that bullshit!\n\n'
+            '3\n00:10:44,000 --> 00:10:47,000\nJesus Christ, hold on!\n\n'
+            '4\n00:20:00,000 --> 00:20:03,000\nSome rare unlisted idiom here.\n\n'
+            '5\n02:37:06,000 --> 02:37:10,000\nNearer, my God, to Thee.\n'
+        )
+        mute_ranges = [(197.0, 201.0), (249.0, 254.0), (643.0, 648.0), (1199.0, 1204.0)]
+        res = f.sanitize_subtitles(srt, 'shit, bullshit', mode='mask',
+                                   mute_ranges=mute_ranges, match_length=True)
+        self.assertEqual(res['kept_cues'], 5)
+        self.assertEqual(res['masked_cues'], 4)
+        self.assertIn('You are so full of ****, boss.', res['srt'])
+        self.assertIn('We had enough of that ********!', res['srt'])
+        self.assertIn('***** ******, hold on!', res['srt'])
+        # Unlisted term inside an active CleanCut mute cue falls back to *******
+        self.assertIn('\n*******\n', res['srt'])
+        self.assertNotIn('unlisted idiom', res['srt'])
+        # Reverent prayer outside mute_ranges stays completely untouched!
+        self.assertIn('Nearer, my God, to Thee.', res['srt'])
+
     def test_invalid_mode_rejected(self):
         with self.assertRaisesRegex(f.FilterError, 'Unsupported CC'):
             f.sanitize_subtitles(self.SAMPLE_SRT, 'damn', mode='bleep')

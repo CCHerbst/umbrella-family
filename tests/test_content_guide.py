@@ -805,6 +805,15 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
             chosen = evidence.fetch_public_subtitle('tt0120338', subdl_api_key='fake')
         self.assertEqual(chosen['filename'], 'Titanic.1997.720p.BluRay.X264-AMIABLE.srt')
 
+    def test_studio_table_shows_scene_vs_language_type_and_prompt_covers_depicted_nudity(self):
+        html = (Path(__file__).resolve().parents[1] / 'filter-studio' / 'static' / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('<th style="width:98px;">Type</th>', html)
+        self.assertIn('kind-pill kind-${kindCls}', html)
+        self.assertIn('isLanguageGuideRow', html)
+        self.assertIn('depicted nudity shown on screen', guide_schema.EXTRACTION_SYSTEM_PROMPT.lower())
+        self.assertIn('drawings, sketches', guide_schema.EXTRACTION_SYSTEM_PROMPT.lower())
+        self.assertIn('unbroken startseconds-to-endseconds', guide_schema.EXTRACTION_SYSTEM_PROMPT.lower())
+
 
 class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
     def test_search_parental_guides_omits_response_format_and_falls_back_to_online_and_prose(self):

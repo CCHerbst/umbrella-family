@@ -589,6 +589,224 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
         self.control.dialog.yesnocustom.assert_called_once()
         self.assertIn('EXTRA FOOTAGE', self.control.dialog.yesnocustom.call_args.args[1])
 
+        # 6. Regression guard: mislabeled PAL subtitle (scale ~0.959) MUST be rejected on a 23.976fps stream!
+        pal_stream_srt = _mk_srt(0.0)
+        # Compress timestamps by 23.976/25.0 (PAL speedup)
+        pal_lines = []
+        for idx, (sec, txt) in enumerate([
+            (30, 'Good morning everyone welcome aboard the ocean liner today'),
+            (120, 'Look at the horizon across the Atlantic ocean right now'),
+            (240, 'We should head down to the dining room before dinner starts'),
+            (360, 'Have you seen the portrait sketches inside that leather portfolio'),
+            (480, 'The orchestra is tuning their violins on the grand staircase'),
+            (620, 'Captain says the wireless operators received an ice warning message'),
+            (760, 'Please hold onto the wooden railing while the wind blows hard'),
+            (900, 'All passengers must gather near the lifeboats on the upper deck'),
+            (1040, 'Keep your lantern raised high so the rescue boat can spot us'),
+            (1180, 'Nobody will ever forget the quiet stillness of that cold night'),
+        ], 1):
+            s = sec * (23.976 / 25.0)
+            e = s + 2.8
+            def _ts_pal(v):
+                ms = int(round(v * 1000))
+                h, ms = divmod(ms, 3600000)
+                m, ms = divmod(ms, 60000)
+                ss, ms = divmod(ms, 1000)
+                return '%02d:%02d:%02d,%03d' % (h, m, ss, ms)
+            pal_lines.append('%d\n%s --> %s\n%s' % (idx, _ts_pal(s), _ts_pal(e), txt))
+        pal_stream_srt = '\n\n'.join(pal_lines) + '\n'
+        data_with_anchor = {'metadata': {'_anchor_fetcher': lambda: anchor_srt}}
+        with unittest.mock.patch('resources.lib.modules.family_filter_subtitles.fetch_auto_stream_srt',
+                                 return_value=(pal_stream_srt, 'Release-matched captions')):
+            rejected_report, _ = self.kodi.auto_align_cleancut(
+                self.player, stream_url, data_with_anchor,
+                stream_info={'container': 'mkv', 'fps': 23.976, 'duration': 11694.0},
+            )
+        self.assertIsNone(rejected_report)
+
+    def test_rest_opensubtitles_rejects_mislabeled_generic_title_only_subtitles(self):
+        from resources.lib.modules import family_filter_subtitles as ffs
+        # Generic "anglais.srt | Titanic (1997)" tagged fps=24.000 must NOT match a random Blu-ray release
+        fake_items = [
+            {
+                'SubFormat': 'srt',
+                'SubActualCD': '1',
+                'SubFileName': 'anglais.srt',
+                'MovieReleaseName': 'Titanic (1997)',
+                'MovieFPS': '24.000',
+                'SubDownloadsCnt': '73534',
+                'SubLastTS': '02:55:59',
+                'SubDownloadLink': 'https://dl.opensubtitles.org/en/download/src-api/vrf-1/file/111.gz',
+            },
+            {
+                'SubFormat': 'srt',
+                'SubActualCD': '1',
+                'SubFileName': 'Titanic.1997.720p.BluRay.X264-AMIABLE.srt',
+                'MovieReleaseName': 'Titanic.1997.720p.BluRay.X264-AMIABLE',
+                'MovieFPS': '23.976',
+                'SubDownloadsCnt': '514415',
+                'SubLastTS': '03:03:02',
+                'SubDownloadLink': 'https://dl.opensubtitles.org/en/download/src-api/vrf-1/file/222.gz',
+            },
+        ]
+        sample_srt = b'1\n00:03:18,000 --> 00:03:20,000\nHello world.\n'
+
+        class FakeResp:
+            def __init__(self, body, status=200):
+                self.status_code = status
+                self._body = body
+            def iter_content(self, chunk_size=16384):
+                yield self._body
+            def close(self):
+                pass
+
+        def fake_req(method, url, **kw):
+            if 'rest.opensubtitles.org' in url:
+                return FakeResp(json.dumps(fake_items).encode('utf-8'))
+            return FakeResp(sample_srt)
+
+        expected = {'type': 'movie', 'imdb': 'tt0120338'}
+        # Different release group (FGT) with no moviehash hit -> must return (None, None), NOT pick anglais.srt or AMIABLE!
+        srt_none, lbl_none = ffs._fetch_rest_opensubtitles_auto_srt(
+            expected, 'en', 'Titanic.1997.1080p.BluRay.x264.DTS-FGT.mkv',
+            stream_info={'fps': 23.976, 'duration': 11694.0},
+            request=fake_req, title_hint='Titanic 1997',
+        )
+        self.assertIsNone(srt_none)
+        self.assertIsNone(lbl_none)
+
+        # Exact matching release group (AMIABLE) -> matches cleanly!
+        srt_ok, lbl_ok = ffs._fetch_rest_opensubtitles_auto_srt(
+            expected, 'en', 'Titanic.1997.1080p.BluRay.x264-AMIABLE.mkv',
+            stream_info={'fps': 23.976, 'duration': 11694.0},
+            request=fake_req, title_hint='Titanic 1997',
+        )
+        self.assertIn('Hello world', srt_ok or '')
+        self.assertEqual(lbl_ok, 'Release-matched captions')
+
+        # Canonical CC lookup strictly for CleanCut sanitized CC masking picks AMIABLE (514k dls, 23.976fps), never anglais.srt!
+        player_stub = type('P', (), {'media_type': 'movie', 'imdb': 'tt0120338', 'meta': {}})()
+        ctrl_stub = type('C', (), {'setting': lambda self, k: 'en' if 'lang' in k else '', 'monitor': Mock(abortRequested=Mock(return_value=False))})()
+        cc_srt, cc_lbl = ffs.fetch_canonical_cc_srt(
+            player_stub, 'https://cdn.example/Titanic.1997.1080p.BluRay.x264.DTS-FGT.mkv',
+            ctrl_stub, stream_info={'fps': 23.976, 'duration': 11694.0}, request=fake_req,
+        )
+        self.assertIn('Hello world', cc_srt or '')
+        self.assertIn('AMIABLE', cc_lbl or '')
+
+    def test_cleancut_attaches_length_matched_masked_cc_for_muted_cues(self):
+        # Verify CleanCut prepares sanitized CC with ******* masking and hide_subtitles=False!
+        def _mk_srt():
+            cues = [
+                (30, 'Good morning everyone welcome aboard the ocean liner today'),
+                (120, 'Look at the horizon across the Atlantic ocean right now'),
+                (198, 'You are so full of shit, boss.'),
+                (250, 'We had enough of that bullshit!'),
+                (360, 'Have you seen the portrait sketches inside that leather portfolio'),
+                (480, 'The orchestra is tuning their violins on the grand staircase'),
+                (620, 'Captain says the wireless operators received an ice warning message'),
+                (760, 'Please hold onto the wooden railing while the wind blows hard'),
+                (900, 'All passengers must gather near the lifeboats on the upper deck'),
+                (1040, 'Keep your lantern raised high so the rescue boat can spot us'),
+                (1180, 'Nearer, my God, to Thee.'),
+            ]
+            out = []
+            for idx, (sec, txt) in enumerate(cues, 1):
+                h, rem = divmod(sec, 3600)
+                m, s = divmod(rem, 60)
+                h2, rem2 = divmod(sec + 2, 3600)
+                m2, s2 = divmod(rem2, 60)
+                out.append('%d\n%02d:%02d:%02d,000 --> %02d:%02d:%02d,000\n%s' % (idx, h, m, s, h2, m2, s2, txt))
+            return '\n\n'.join(out) + '\n'
+
+        full_srt = _mk_srt()
+        code, sheet = self._json('POST', '/api/filters', {
+            'title': 'Ocean Mask',
+            'year': 1997,
+            'imdb': 'tt5555666',
+            'media_type': 'movie',
+            'version_label': 'Kids (8+)',
+            'edition': 'Theatrical',
+            'author': 'CleanCut',
+            'anchor_srt': full_srt,
+            'segments': [
+                {'start': 198, 'end': 200, 'situation': 'Profanity', 'reason': 'Profanity',
+                 'categories': ['language'], 'intensity': 'moderate', 'action': 'mute', 'enabled': True},
+                {'start': 250, 'end': 252, 'situation': 'Profanity', 'reason': 'Profanity',
+                 'categories': ['language'], 'intensity': 'moderate', 'action': 'mute', 'enabled': True},
+            ],
+        })
+        self.assertEqual(code, 201)
+
+        class FakeListItem:
+            def __init__(self, label='', label2=''):
+                self.label, self.label2, self.props = label, label2, {}
+            def setProperty(self, k, v):
+                self.props[k] = v
+
+        class FakeListControl:
+            def __init__(self):
+                self.items = []
+            def reset(self):
+                self.items.clear()
+            def addItems(self, items):
+                self.items.extend(items)
+            def getSelectedPosition(self):
+                return 0
+
+        class FakeWindowXMLDialog:
+            def __init__(self, xml, path, skin, res):
+                self.props = {}
+                self.list_ctrl = FakeListControl()
+            def setProperty(self, k, v):
+                self.props[k] = v
+            def getControl(self, cid):
+                return self.list_ctrl
+            def setFocusId(self, cid):
+                pass
+            def getFocusId(self):
+                return 200
+            def close(self):
+                pass
+            def doModal(self):
+                self.onInit()
+                self.onClick(100)
+
+        fake_xbmcgui = type('FakeXbmcGui', (), {'WindowXMLDialog': FakeWindowXMLDialog, 'ListItem': FakeListItem})
+        self.control.addonId.return_value = 'plugin.video.umbrella'
+        self.control.addonPath.return_value = '/addons/plugin.video.umbrella'
+        self.control.dataPath = self.tmpdir.name
+        self.player.imdb = 'tt5555666'
+        self.player.name = 'Ocean Mask (1997)'
+        self.values.update({
+            'family.enabled': 'true',
+            'family.preferred': '7',
+            'family.custom_server': self.base,
+            'family.padding': '1',
+            'family.mute': 'true',
+            'family.cc_mode': '2',
+            'family.remember_timing': 'false',
+            'family.stream_probe': 'false',
+            'family.words': 'shit, bullshit',
+        })
+        orig_browse = custom.browse_custom
+        with unittest.mock.patch.dict(sys.modules, {'xbmcgui': fake_xbmcgui}), \
+             unittest.mock.patch('resources.lib.modules.family_filter_custom.browse_custom',
+                                 side_effect=lambda *a, **kw: orig_browse(*a, request=_local_req, **kw)), \
+             unittest.mock.patch('resources.lib.modules.family_filter_subtitles.fetch_auto_stream_srt',
+                                 return_value=(None, None)), \
+             unittest.mock.patch('resources.lib.modules.family_filter_subtitles.fetch_canonical_cc_srt',
+                                 return_value=(full_srt, 'Ocean.Mask.1997.BluRay-AMIABLE.srt')):
+            session = self.kodi.prepare(self.player, 'https://cdn.example/Ocean.Mask.1997.BluRay.mkv')
+        self.assertIsNotNone(session)
+        self.assertIsNotNone(session.sanitized_cc)
+        self.assertEqual(session.sanitized_cc['mode'], 'mask')
+        self.assertFalse(session.sanitized_cc['hide_subtitles'])
+        self.assertEqual(session.sanitized_cc['masked_cues'], 2)
+        self.assertIn('You are so full of ****, boss.', session.sanitized_cc['srt'])
+        self.assertIn('We had enough of that ********!', session.sanitized_cc['srt'])
+        self.assertIn('Nearer, my God, to Thee.', session.sanitized_cc['srt'])
+
 
 if __name__ == '__main__':
     unittest.main()

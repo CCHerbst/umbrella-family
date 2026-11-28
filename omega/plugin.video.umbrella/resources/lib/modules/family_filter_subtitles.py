@@ -27,8 +27,17 @@ PUBLIC_DOWNLOAD_HOSTS = frozenset(('dl.opensubtitles.org',))
 REST_USER_AGENT = 'TemporaryUserAgent'
 _ALT_CUT_RE = re.compile(r'(?i)\b(extended|director.?s?.?cut|final.?cut|unrated|special.?edition|ultimate.?edition)\b')
 _FOREIGN_SUB_RE = re.compile(
-    r'(?i)(?:^|[\s._(\[-])(?:rus|ukr|exkinoray|iva|ita|fra|fre|ger|deu|spa|esp|pol|tur|kor|chi|dub|cam|hdts|telesync)(?:$|[\s._)\]-])'
+    r'(?i)(?:^|[\s._(\[-])(?:rus|ukr|exkinoray|iva|ita|fra|fre|fr|anglais|ingles|ger|deu|spa|esp|pol|tur|kor|chi|hin|hindi|dual|multi|dub|cam|hdcam|hdts|telesync)(?:$|[\s._)\]-])'
 )
+_GENERIC_RELEASE_TOKENS = frozenset((
+    'mkv', 'mp4', 'avi', 'srt', 'vtt', 'ass', 'eng', 'en', 'english', 'sdh', 'hi', 'cc',
+    '1080p', '720p', '2160p', '480p', '4k', 'uhd', 'hdr', 'hdr10', 'hdr10plus', 'dv', 'dovi',
+    'x264', 'x265', 'h264', 'h265', 'avc', 'hevc', 'av1', 'xvid', 'divx', '10bit', '8bit',
+    'aac', 'aac2', 'aac5', 'ddp', 'ddp5', 'dd5', 'ac3', 'eac3', 'dts', 'dtshd', 'dtsma', 'truehd', 'atmos',
+    'bluray', 'blu', 'ray', 'bdrip', 'brrip', 'webrip', 'webdl', 'web', 'hdtv', 'hdtvrip', 'dvdrip',
+    'hdrip', 'remux', 'repack', 'proper', 'open', 'matte', 'imax', '3d', 'hsbs', 'sbs',
+    'sub', 'subs', 'subtitle', 'subtitles', 'movie', 'film', 'the', 'and', 'for', 'with',
+))
 MAX_RESULTS = 60
 _PACE_LOCK = Lock()
 _LAST_REQUEST = 0.0
@@ -617,9 +626,26 @@ def _release_token_overlap(release_name, candidate_name):
     return len(rt & ct) / float(max(len(rt), len(ct)))
 
 
-def _fetch_rest_opensubtitles_auto_srt(expected, language, release, stream_info=None, request=None, cancelled=None):
+def _distinctive_release_tokens(name, title_words=()):
+    """Return distinctive release-group / encoding tokens, stripping title, year, and generic format tags."""
+    ignore = set(_GENERIC_RELEASE_TOKENS) | {str(w).lower() for w in title_words if w}
+    tokens = set()
+    for tok in re.findall(r'[a-z0-9]{2,}', str(name or '').lower()):
+        if tok in ignore:
+            continue
+        if re.fullmatch(r'(?:19|20)\d{2}', tok):
+            continue
+        if re.fullmatch(r'\d+(?:ch|bit|mb|gb|fps)?', tok):
+            continue
+        if len(tok) >= 3:
+            tokens.add(tok)
+    return tokens
+
+
+def _fetch_rest_opensubtitles_auto_srt(expected, language, release, stream_info=None, request=None, cancelled=None, title_hint=''):
     """Zero-account lookup against rest.opensubtitles.org (exact binary moviehash first,
-    then FPS + canonical Blu-ray/WEB-DL release match). Returns (srt_text, label) or (None, None).
+    then strict release-group + FPS match). Never guesses generic IMDb-only subtitles that
+    could have mismatched/PAL timing for the user's actual stream. Returns (srt_text, label) or (None, None).
     """
     iso3_map = {'en': 'eng', 'es': 'spa', 'fr': 'fre', 'de': 'ger', 'it': 'ita', 'pt': 'por', 'nl': 'dut', 'pl': 'pol', 'ru': 'rus'}
     base_lang = language_code(language).split('-')[0]
@@ -745,6 +771,8 @@ def _fetch_rest_opensubtitles_auto_srt(expected, language, release, stream_info=
             return None, None
 
         stream_alt_cuts = {m.lower() for m in _ALT_CUT_RE.findall(release or '')}
+        title_words = re.findall(r'[a-z0-9]{2,}', str(title_hint or '').lower())
+        rel_distinct = _distinctive_release_tokens(release, title_words)
         scored = []
         for it in items:
             if not _is_valid_srt_row(it):
@@ -753,10 +781,12 @@ def _fetch_rest_opensubtitles_auto_srt(expected, language, release, stream_info=
             rname = str(it.get('MovieReleaseName') or '')
             combined = '%s %s' % (fname, rname)
             cand_alt_cuts = {m.lower() for m in _ALT_CUT_RE.findall(combined)}
-            cut_mismatch = 0 if (stream_alt_cuts == cand_alt_cuts) else 1
-            foreign_pen = 1 if _FOREIGN_SUB_RE.search(combined) else 0
+            if stream_alt_cuts != cand_alt_cuts:
+                continue
+            if _FOREIGN_SUB_RE.search(combined):
+                continue
             last_ts = _parse_hms_approx(it.get('SubLastTS'))
-            if stream_dur and last_ts and (last_ts < stream_dur * 0.55 or last_ts > stream_dur + 360):
+            if stream_dur and last_ts and (last_ts < stream_dur * 0.60 or last_ts > stream_dur + 360):
                 continue
             raw_fps = str(it.get('MovieFPS') or '').strip()
             try:
@@ -772,15 +802,14 @@ def _fetch_rest_opensubtitles_auto_srt(expected, language, release, stream_info=
                             for s in (fname, rname) if s) if release else 0.0
             tok_score = _release_token_overlap(release, combined)
             rel_score = max(seq_score, tok_score)
-            std_fps = bool(cand_fps and (23.9 <= cand_fps <= 24.1))
-            strong_rel = rel_score >= 0.52
-            canonical_fps = (fps_match and dl_cnt >= 2000 and cut_mismatch == 0 and foreign_pen == 0)
-            canonical_default = (not stream_fps and std_fps and dl_cnt >= 10000 and cut_mismatch == 0 and foreign_pen == 0)
-            if not (strong_rel or canonical_fps or canonical_default):
+            cand_distinct = _distinctive_release_tokens(combined, title_words)
+            shared_distinct = rel_distinct & cand_distinct
+            # Require a genuine release-group / distinctive-token match — never guess a generic
+            # title-only IMDb subtitle (like "anglais.srt | Titanic (1997)") whose timing may be PAL.
+            strong_rel = bool(shared_distinct and rel_score >= 0.48) or (seq_score >= 0.78 and bool(rel_distinct) and not (rel_distinct - cand_distinct))
+            if not strong_rel:
                 continue
-            label = ('Release-matched captions' if strong_rel else
-                     ('Blu-ray/FPS-matched captions' if canonical_fps else 'Canonical release captions'))
-            scored.append(((cut_mismatch, foreign_pen, 0 if strong_rel else 1, 0 if fps_match else 1, -rel_score, -dl_cnt), label, it))
+            scored.append(((0 if fps_match else 1, -len(shared_distinct), -rel_score, -dl_cnt), 'Release-matched captions', it))
 
         scored.sort(key=lambda row: row[0])
         for _, label, it in scored[:2]:
@@ -842,9 +871,10 @@ def fetch_auto_stream_srt(player, stream_url, control, stream_info=None, request
             if client is not None:
                 client.close()
 
-    # 2. Zero-account rest.opensubtitles.org (exact binary moviehash + full 100-result release/FPS catalog)
+    # 2. Zero-account rest.opensubtitles.org (exact binary moviehash + strict release-group match)
+    title_hint = '%s %s' % (getattr(player, 'title', '') or getattr(player, 'name', '') or '', getattr(player, 'year', '') or '')
     srt_text, label = _fetch_rest_opensubtitles_auto_srt(
-        expected, language, release, stream_info=stream_info, request=request, cancelled=cancel_fn)
+        expected, language, release, stream_info=stream_info, request=request, cancelled=cancel_fn, title_hint=title_hint)
     if srt_text and '-->' in srt_text:
         return srt_text, label
 
@@ -872,6 +902,153 @@ def fetch_auto_stream_srt(player, stream_url, control, stream_info=None, request
         if pclient is not None:
             pclient.close()
 
+    return None, None
+
+
+def fetch_canonical_cc_srt(player, stream_url, control, stream_info=None, request=None, cancelled=None):
+    """Fetch a high-confidence canonical English SRT strictly for CleanCut sanitized CC masking.
+
+    Never used to alter filter timestamps; callers must cross-check alignment against CleanCut's
+    dialogue anchors before attaching the sanitized track to Kodi.
+    """
+    try:
+        meta = getattr(player, 'meta', None)
+        episode_imdb = meta.get('episode_imdb', '') if isinstance(meta, dict) else ''
+        expected = identity(player.media_type, player.imdb, getattr(player, 'season', None),
+                            getattr(player, 'episode', None), episode_imdb)
+        language = language_code(control.setting('family.subtitle_language') or 'en')
+    except Exception:
+        return None, None
+
+    iso3_map = {'en': 'eng', 'es': 'spa', 'fr': 'fre', 'de': 'ger', 'it': 'ita', 'pt': 'por', 'nl': 'dut', 'pl': 'pol', 'ru': 'rus'}
+    base_lang = language.split('-')[0]
+    iso3 = iso3_map.get(base_lang, base_lang if len(base_lang) == 3 else 'eng')
+    release = unquote(os.path.basename(urlsplit(stream_url.split('|', 1)[0]).path))[:250]
+    stream_fps = stream_info.get('fps') if isinstance(stream_info, dict) else None
+    stream_dur = stream_info.get('duration') if isinstance(stream_info, dict) else None
+    cancel_fn = cancelled or (lambda: control.monitor.abortRequested() is True)
+
+    session = None
+    if request is None:
+        from requests import Session
+        session = Session()
+        session.trust_env = False
+        request = session.request
+
+    def _get_bytes(url, allowed_hosts, timeout=(3.5, 8.0)):
+        if cancel_fn():
+            return None
+        checked = safe_url(url, allowed_hosts)
+        resp = None
+        try:
+            resp = request('GET', checked, headers={'User-Agent': REST_USER_AGENT, 'Accept': '*/*'},
+                           timeout=timeout, stream=True, allow_redirects=False)
+            if resp.status_code != 200:
+                return None
+            chunks, total = [], 0
+            for chunk in resp.iter_content(chunk_size=16384):
+                if cancel_fn():
+                    return None
+                total += len(chunk)
+                if total > MAX_BYTES:
+                    return None
+                chunks.append(chunk)
+            return b''.join(chunks)
+        except Exception:
+            return None
+        finally:
+            if resp is not None:
+                resp.close()
+
+    try:
+        digits = str(imdb_number(expected['imdb'])).zfill(7)
+        if expected['type'] == 'episode':
+            iurl = 'https://rest.opensubtitles.org/search/episode-%d/imdbid-%s/season-%d/sublanguageid-%s' % (
+                int(expected['episode']), digits, int(expected['season']), iso3)
+        else:
+            iurl = 'https://rest.opensubtitles.org/search/imdbid-%s/sublanguageid-%s' % (digits, iso3)
+        body = _get_bytes(iurl, REST_SEARCH_HOSTS)
+        if not body:
+            return None, None
+        items = json.loads(body.decode('utf-8'))
+        if not isinstance(items, list) or not items:
+            return None, None
+
+        stream_alt_cuts = {m.lower() for m in _ALT_CUT_RE.findall(release or '')}
+        scored = []
+        for it in items:
+            if not isinstance(it, dict) or str(it.get('SubFormat') or '').lower() != 'srt':
+                continue
+            if str(it.get('SubActualCD') or '1') != '1':
+                continue
+            fname = str(it.get('SubFileName') or '')
+            rname = str(it.get('MovieReleaseName') or '')
+            combined = '%s %s' % (fname, rname)
+            if re.search(r'(?i)(?:^|[ ._-])(?:cd|disc|disk)[ ._-]*\d', fname):
+                continue
+            if expected['type'] == 'episode':
+                try:
+                    if (episode_number(it.get('SeriesSeason')) != expected['season'] or
+                            episode_number(it.get('SeriesEpisode'), 1) != expected['episode']):
+                        continue
+                except FilterError:
+                    continue
+            if {m.lower() for m in _ALT_CUT_RE.findall(combined)} != stream_alt_cuts:
+                continue
+            if _FOREIGN_SUB_RE.search(combined):
+                continue
+            if not str(it.get('SubDownloadLink') or '').startswith('https://'):
+                continue
+            last_ts = _parse_hms_approx(it.get('SubLastTS'))
+            if stream_dur and last_ts and (last_ts < stream_dur * 0.60 or last_ts > stream_dur + 360):
+                continue
+            raw_fps = str(it.get('MovieFPS') or '').strip()
+            try:
+                cand_fps = float(raw_fps) if raw_fps and float(raw_fps) > 10.0 else None
+            except ValueError:
+                cand_fps = None
+            fps_match = bool(stream_fps and cand_fps and abs(cand_fps - float(stream_fps)) <= 0.15)
+            fps_conflict = bool(stream_fps and cand_fps and abs(cand_fps - float(stream_fps)) > 0.4)
+            if fps_conflict:
+                continue
+            std_fps = bool(cand_fps and (23.9 <= cand_fps <= 24.1))
+            dl_cnt = int(it.get('SubDownloadsCnt') or 0) if str(it.get('SubDownloadsCnt') or '').isdigit() else 0
+            if not (fps_match or (not stream_fps and std_fps)):
+                continue
+            if dl_cnt < 500:
+                continue
+            # Rank canonical Blu-ray/WEB-DL captions strictly by FPS match + community download count
+            scored.append(((0 if fps_match else 1, 0 if std_fps else 1, -dl_cnt), fname or rname, it))
+
+        scored.sort(key=lambda row: row[0])
+        for _, label, it in scored[:2]:
+            dl_url = str(it.get('SubDownloadLink') or '').strip()
+            raw = _get_bytes(dl_url, PUBLIC_DOWNLOAD_HOSTS, timeout=(3.5, 10.0))
+            if not raw:
+                continue
+            if raw[:2] == b'\x1f\x8b':
+                try:
+                    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+                        raw = gz.read(MAX_BYTES + 1)
+                    if len(raw) > MAX_BYTES:
+                        continue
+                except Exception:
+                    continue
+            try:
+                text = raw.decode('utf-8-sig')
+            except UnicodeError:
+                text = raw.decode('cp1252', 'replace')
+            try:
+                cleaned = _clean_public_srt(text)
+            except FilterError:
+                continue
+            if cleaned and '-->' in cleaned:
+                return cleaned, clean_text(label)
+    except Exception:
+        return None, None
+    finally:
+        if session is not None:
+            session.close()
     return None, None
 
 

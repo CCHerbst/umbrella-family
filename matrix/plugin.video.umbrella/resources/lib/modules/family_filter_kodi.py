@@ -190,6 +190,8 @@ def auto_align_cleancut(player, url, data, stream_info=None, stream_info_getter=
         anchor_srt = fetcher()
         if not anchor_srt or '-->' not in anchor_srt or _cancelled():
             return None, stream_info
+        if isinstance(meta, dict):
+            meta['_cleancut_anchor_srt'] = anchor_srt
 
         # Probe container / FPS / moviehash right before playback if not already probed
         if stream_info is None and callable(stream_info_getter):
@@ -254,6 +256,26 @@ def auto_align_cleancut(player, url, data, stream_info=None, stream_info_getter=
         from resources.lib.modules.family_filter_sync import align_subtitles
         report = align_subtitles(anchor_srt, target_srt)
         tmap = report.get('time_map') or {}
+        scale = float(tmap.get('scale') or 1.0)
+        probed_fps = None
+        if isinstance(stream_info, dict) and stream_info.get('fps'):
+            try:
+                probed_fps = float(stream_info['fps'])
+            except (TypeError, ValueError):
+                probed_fps = None
+        exact_stream_truth = target_source in ('Embedded MP4 CC', 'Embedded stream CC', 'Hash-matched captions')
+        # Sanity-check FPS warp against the stream's real container FPS so a mislabeled
+        # PAL subtitle (e.g. 25fps SRT tagged 24fps on OpenSubtitles) can never warp a
+        # 23.976fps Blu-ray stream by 4.27% (shifting scenes by minutes!).
+        if probed_fps is not None:
+            if 23.8 <= probed_fps <= 24.2 and (scale < 0.985 or (not exact_stream_truth and abs(scale - 1.0) > 0.015)):
+                _family_log('CleanCut auto-align rejected: %s proposed scale=%.5f contradicting probed %.3f fps stream' % (
+                    target_source, scale, probed_fps))
+                return None, stream_info
+            if 24.8 <= probed_fps <= 25.2 and (scale > 1.015 or (not exact_stream_truth and abs(scale - 1.0) > 0.015)):
+                _family_log('CleanCut auto-align rejected: %s proposed scale=%.5f contradicting probed %.3f fps stream' % (
+                    target_source, scale, probed_fps))
+                return None, stream_info
         offset_hint = ''
         try:
             if tmap.get('mode') == 'affine':
@@ -273,6 +295,7 @@ def auto_align_cleancut(player, url, data, stream_info=None, stream_info_getter=
             'short_summary': short_desc,
             'unreviewed_gaps': report.get('unreviewed_gaps') or [],
             'target_source': target_source,
+            'target_srt': target_srt,
             'report': report,
         }, stream_info
     except Exception as exc:
@@ -819,6 +842,7 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
         timing_status = 'Unchecked'
 
     # Automatic Smart Time Alignment for CleanCut when no saved alignment exists yet
+    auto_target_srt = None
     if (provider == 'custom_server' and saved_alignment is None and saved is None
             and not metadata.get('_cleancut_open_timing')):
         auto_result, stream_info = auto_align_cleancut(
@@ -830,11 +854,13 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
             scene_offset = 0.0
             timing_status = auto_result['summary']
             auto_aligned_short = auto_result['short_summary']
+            auto_target_srt = auto_result.get('target_srt')
             alignment_warnings = [
                 'WARNING - UNREVIEWED EXTRA FOOTAGE: ~%.0fs added in your stream near %s-%s not in filter edition.' %
                 (delta, clock(g_start), clock(g_end))
                 for g_start, g_end, delta in auto_result.get('unreviewed_gaps', [])
             ]
+    cleancut_cc_cache = {'fetched': False, 'srt': None, 'tmap': None, 'offset': 0.0, 'label': ''}
 
     manual_adjusted = False
     open_timing_now = bool(provider == 'custom_server' and metadata.get('_cleancut_open_timing'))
@@ -920,6 +946,71 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
                     }
             except FilterError:
                 sanitized_cc = None
+        elif cc_mode and provider == 'custom_server' and timeline.get('mute') and not audit:
+            if not cleancut_cc_cache['fetched']:
+                cleancut_cc_cache['fetched'] = True
+                if auto_target_srt:
+                    cleancut_cc_cache['srt'] = auto_target_srt
+                    cleancut_cc_cache['tmap'] = None
+                    cleancut_cc_cache['offset'] = 0.0
+                    cleancut_cc_cache['label'] = 'Matched stream captions'
+                else:
+                    try:
+                        from resources.lib.modules.family_filter_subtitles import fetch_canonical_cc_srt
+                        from resources.lib.modules.family_filter_sync import align_subtitles
+                        cand_srt, cand_lbl = fetch_canonical_cc_srt(
+                            player, url, control, stream_info=stream_info)
+                        anchor_srt = metadata.get('_cleancut_anchor_srt')
+                        if not anchor_srt and callable(metadata.get('_anchor_fetcher')):
+                            try:
+                                anchor_srt = metadata['_anchor_fetcher']()
+                            except Exception:
+                                anchor_srt = None
+                        if cand_srt and anchor_srt and '-->' in anchor_srt:
+                            rep = align_subtitles(cand_srt, anchor_srt)
+                            ctmap = rep.get('time_map') or {}
+                            cscale = float(ctmap.get('scale') or 1.0)
+                            cerr = float(rep.get('median_error') or 0.0)
+                            if abs(cscale - 1.0) <= 0.006 and cerr <= 1.5:
+                                cleancut_cc_cache['srt'] = cand_srt
+                                cleancut_cc_cache['tmap'] = ctmap
+                                cleancut_cc_cache['offset'] = 0.0
+                                cleancut_cc_cache['label'] = cand_lbl or 'Canonical captions'
+                            else:
+                                _family_log('CleanCut CC skipped: candidate captions did not match guide timing (scale=%.5f, err=%.2fs)' % (cscale, cerr))
+                    except Exception as exc:
+                        _family_log('CleanCut CC lookup skipped (%s)' % exc)
+            if cleancut_cc_cache['srt']:
+                try:
+                    cc_tmap = cleancut_cc_cache['tmap']
+                    cc_off = cleancut_cc_cache['offset']
+                    # When captions came from canonical lookup (aligned to CleanCut's guide timeline),
+                    # also apply any manual scene_offset or saved affine/piecewise scene_time_map.
+                    if cc_tmap is not None:
+                        cc_off = cc_off + scene_offset
+                        if scene_time_map is not None:
+                            cc_tmap = scene_time_map
+                    sanitized = sanitize_subtitles(
+                        cleancut_cc_cache['srt'],
+                        control.setting('family.words') or '',
+                        mode=cc_mode,
+                        offset=cc_off,
+                        time_map=cc_tmap,
+                        mute_ranges=timeline['mute'],
+                        match_length=True,
+                    )
+                    if sanitized['srt']:
+                        sanitized_cc = {
+                            'srt': sanitized['srt'],
+                            'mode': cc_mode,
+                            'hide_subtitles': False,
+                            'kept_cues': sanitized['kept_cues'],
+                            'hidden_cues': sanitized['hidden_cues'],
+                            'masked_cues': sanitized['masked_cues'],
+                            'source_label': cleancut_cc_cache['label'],
+                        }
+                except FilterError:
+                    sanitized_cc = None
         if subtitles is not None:
             summary.append('Subtitle offset: %+.2fs' % subtitle_offset)
             submeta = subtitles['metadata']
@@ -1173,6 +1264,13 @@ class Session:
             self._cc_attached = True
             if isinstance(self.engine, PlaybackFilter):
                 self.engine.hide_subtitles = bool(self.sanitized_cc.get('hide_subtitles', True))
+            _family_log('Sanitized CC attached (mode=%s, masked=%d, hidden=%d, cues=%d, hide_during_mute=%s)' % (
+                self.sanitized_cc.get('mode', '?'),
+                int(self.sanitized_cc.get('masked_cues') or 0),
+                int(self.sanitized_cc.get('hidden_cues') or 0),
+                int(self.sanitized_cc.get('kept_cues') or 0),
+                bool(self.sanitized_cc.get('hide_subtitles', True)),
+            ))
             return True
         except Exception:
             self._cc_attached = False
