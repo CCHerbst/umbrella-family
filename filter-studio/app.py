@@ -439,7 +439,18 @@ def make_handler(
                         sheet = store.update(existing_sheet_id, sheet_payload)
                         updated_existing = True
                     else:
-                        sheet = store.create(sheet_payload)
+                        same = store.find_matching_sheet(
+                            sheet_payload.get('imdb'),
+                            media_type=sheet_payload.get('media_type'),
+                            version_label=sheet_payload.get('version_label'),
+                            season=sheet_payload.get('season'),
+                            episode=sheet_payload.get('episode'),
+                        )
+                        if same:
+                            sheet = store.update(same['id'], sheet_payload)
+                            updated_existing = True
+                        else:
+                            sheet = store.create(sheet_payload)
                     store.mark_config_published(gid, cid, sheet['id'])
                     updated_guide = store.get_guide(gid)
                     self._send_json(200 if updated_existing else 201, {
@@ -461,8 +472,19 @@ def make_handler(
                 try:
                     ver_label = payload.get('version_label') or payload.get('versionLabel') or 'Standard'
                     sheet_payload = guide_to_filter_sheet_payload(guide, version_label=ver_label, options=payload)
-                    created = store.create(sheet_payload)
-                    self._send_json(201, created)
+                    same = store.find_matching_sheet(
+                        sheet_payload.get('imdb'),
+                        media_type=sheet_payload.get('media_type'),
+                        version_label=sheet_payload.get('version_label'),
+                        season=sheet_payload.get('season'),
+                        episode=sheet_payload.get('episode'),
+                    )
+                    if same:
+                        saved = store.update(same['id'], sheet_payload)
+                        self._send_json(200, saved)
+                    else:
+                        created = store.create(sheet_payload)
+                        self._send_json(201, created)
                 except ValueError as exc:
                     self._send_json(422, {'error': str(exc)})
                 return
@@ -675,7 +697,8 @@ def main():
     parser.add_argument('--port', type=int, default=int(os.environ.get('PORT', '8080')))
     parser.add_argument('--db', default=None, help='Path to SQLite database file')
     args = parser.parse_args()
-    server, store = create_server(args.host, args.port, db_path=args.db)
+    seed = str(os.environ.get('SEED_STARTER', '0')).strip().lower() in ('1', 'true', 'yes')
+    server, store = create_server(args.host, args.port, db_path=args.db, seed_starter=seed)
     sys.stderr.write(
         'CleanCut Studio listening on http://%s:%d (db=%s, sheets=%d, guides=%d, openrouter=%s, tmdb=%s)\n'
         % (

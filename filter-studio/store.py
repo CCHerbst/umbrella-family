@@ -383,6 +383,32 @@ class FilterStore:
             row = conn.execute('SELECT * FROM filter_sheets WHERE id = ?', (sheet_id,)).fetchone()
         return self._row_to_dict(row, include_segments=True) if row else None
 
+    def find_matching_sheet(self, imdb, media_type='movie', version_label='', season=None, episode=None):
+        """Find an existing filter sheet with the same title identity and version label (prevents duplicates)."""
+        imdb_clean = str(imdb or '').strip().lower()
+        mtype = str(media_type or 'movie').strip().lower()
+        vlabel = str(version_label or '').strip().lower()
+        if not re.fullmatch(r'tt\d{7,10}', imdb_clean) or not vlabel:
+            return None
+        with closing(self._connect()) as conn:
+            if mtype == 'episode' and season is not None and episode is not None:
+                row = conn.execute(
+                    '''SELECT * FROM filter_sheets
+                       WHERE LOWER(imdb) = ? AND media_type = ? AND season = ? AND episode = ?
+                         AND LOWER(TRIM(version_label)) = ?
+                       ORDER BY updated_at DESC LIMIT 1''',
+                    (imdb_clean, mtype, int(season), int(episode), vlabel),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    '''SELECT * FROM filter_sheets
+                       WHERE LOWER(imdb) = ? AND media_type = ?
+                         AND LOWER(TRIM(version_label)) = ?
+                       ORDER BY updated_at DESC LIMIT 1''',
+                    (imdb_clean, mtype, vlabel),
+                ).fetchone()
+        return self._row_to_dict(row, include_segments=False) if row else None
+
     def create(self, payload):
         clean = validate_sheet(payload)
         sheet_id = uuid.uuid4().hex[:12]

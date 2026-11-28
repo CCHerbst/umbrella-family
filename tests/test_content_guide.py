@@ -630,16 +630,24 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('Jack sketches Rose on sofa', csv_c8)
 
-        # Publish BOTH Kids 8+ and Teens 13+ to Kodi, then re-publish Kids 8+ -> updates IN PLACE (no duplicate!)
+        # Save BOTH Kids 8+ and Teens 13+ to Kodi — updates matching title+version sheets in place (zero duplicates!)
         code, pub8 = self._req('POST', '/api/guides/%s/configs/%s/publish' % (gid, c8['id']), {'include_approximate': False})
-        self.assertEqual(code, 201)
-        self.assertFalse(pub8['updated'])
+        self.assertEqual(code, 200)
+        self.assertTrue(pub8['updated'])
         self.assertEqual(pub8['config']['syncStatus'], 'synced')
         sheet8_id = pub8['sheet']['id']
 
         code, pub13 = self._req('POST', '/api/guides/%s/configs/%s/publish' % (gid, c13['id']), {'include_approximate': False})
-        self.assertEqual(code, 201)
+        self.assertEqual(code, 200)
+        self.assertTrue(pub13['updated'])
         self.assertNotEqual(pub13['sheet']['id'], sheet8_id)
+
+        # Re-saving /publish-filter with same version_label ('Verified Kids (8+)') also updates in place!
+        code, rep_pub = self._req('POST', '/api/guides/%s/publish-filter' % gid, {
+            'version_label': 'Verified Kids (8+)', 'include_approximate': False,
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(rep_pub['id'], published['id'])
 
         # Modify Kids 8+ and re-publish -> MUST update sheet8_id in place!
         self._req('PUT', '/api/guides/%s/configs/%s' % (gid, c8['id']), {'name': 'Kids (8+ Custom)'})
