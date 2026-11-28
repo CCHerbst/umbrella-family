@@ -1,0 +1,20 @@
+FROM python:3.12-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY omega/plugin.video.umbrella/resources/lib/modules/family_filters.py /app/resources/lib/modules/
+COPY omega/plugin.video.umbrella/resources/lib/modules/family_filter_sync.py /app/resources/lib/modules/
+COPY omega/plugin.video.umbrella/resources/lib/modules/family_filter_audio.py /app/resources/lib/modules/
+COPY scripts/family_align_server.py /app/scripts/
+RUN touch /app/resources/__init__.py /app/resources/lib/__init__.py /app/resources/lib/modules/__init__.py
+
+ENV PYTHONPATH=/app \
+    ALIGN_HOST=0.0.0.0 \
+    ALIGN_PORT=8765
+
+EXPOSE 8765
+USER nobody
+CMD ["python3", "/app/scripts/family_align_server.py"]

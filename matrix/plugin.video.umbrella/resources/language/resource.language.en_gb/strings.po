@@ -6620,3 +6620,19 @@ msgstr ""
 msgctxt "#40966"
 msgid "Reads two small byte ranges (first/last 128 KiB) from the selected HTTP(S) stream before playback to detect exact duration, framerate (23.976/24/25 fps), and OpenSubtitles file hash for more accurate subtitle matching and URL-rotation-proof timing recall. Never sends stream URLs or credentials to third parties."
 msgstr ""
+
+msgctxt "#40967"
+msgid "Optional LAN Audio Align Server URL (Tier 3)"
+msgstr ""
+
+msgctxt "#40968"
+msgid "Leave empty to use local ffmpeg on macOS/Linux/Windows. On Fire TV Stick, point to a self-hosted scripts/family_align_server.py instance on your home network (for example http://192.168.1.50:8765) to unlock Speech-VAD subtitle sync and audio fingerprint alignment."
+msgstr ""
+
+msgctxt "#40969"
+msgid "LAN Audio Align Server access token"
+msgstr ""
+
+msgctxt "#40970"
+msgid "Optional bearer token matching ALIGN_TOKEN on your self-hosted Align Server. Excluded from preference backups."
+msgstr ""

@@ -72,6 +72,51 @@ def forget_alignment(path, key):
         return False
 
 
+def audio_anchor_key(identity, data):
+    """Stream-independent key tying audio constellation anchors to a title + filter revision."""
+    revision = data['metadata'].get('fingerprint') or data
+    return hashlib.sha256(json.dumps(['audio-anchors-v1', identity, revision],
+                                     sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+
+
+def read_audio_anchors(path, key):
+    """Read saved non-reversible audio constellation anchors for a filter, or None."""
+    try:
+        with closing(sqlite3.connect(path, timeout=1)) as conn, conn as db:
+            row = db.execute('SELECT anchors FROM family_audio_anchors WHERE key=?', (key,)).fetchone()
+        if row:
+            parsed = json.loads(row[0])
+            if isinstance(parsed, list) and parsed:
+                return parsed
+    except (sqlite3.Error, ValueError, TypeError):
+        pass
+    return None
+
+
+def save_audio_anchors(path, key, anchors):
+    if not isinstance(anchors, list) or not anchors:
+        return False
+    payload = json.dumps(anchors, separators=(',', ':'))
+    try:
+        with closing(sqlite3.connect(path, timeout=1)) as conn, conn as db:
+            db.execute('CREATE TABLE IF NOT EXISTS family_audio_anchors '
+                       '(key TEXT PRIMARY KEY, anchors TEXT, updated REAL)')
+            db.execute('INSERT OR REPLACE INTO family_audio_anchors VALUES (?, ?, ?)',
+                       (key, payload, time.time()))
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def forget_audio_anchors(path, key):
+    try:
+        with closing(sqlite3.connect(path, timeout=1)) as conn, conn as db:
+            db.execute('DELETE FROM family_audio_anchors WHERE key=?', (key,))
+        return True
+    except sqlite3.Error:
+        return False
+
+
 def read_timing(path, key):
     try:
         with closing(sqlite3.connect(path, timeout=1)) as conn, conn as db:

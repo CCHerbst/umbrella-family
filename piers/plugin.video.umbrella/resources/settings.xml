@@ -1438,6 +1438,16 @@
 				<setting id="family.stream_probe" type="boolean" label="40965" help="40966">
 					<level>0</level><default>true</default><control type="toggle"/>
 				</setting>
+				<setting id="family.align_server" type="string" label="40967" help="40968">
+					<level>0</level><default/>
+					<constraints><allowempty>true</allowempty></constraints>
+					<control type="edit" format="string"><heading>40967</heading></control>
+				</setting>
+				<setting id="family.align_token" type="string" label="40969" help="40970">
+					<level>0</level><default/>
+					<constraints><allowempty>true</allowempty></constraints>
+					<control type="edit" format="string"><heading>40969</heading><hidden>true</hidden></control>
+				</setting>
 				<setting id="family.capture_test" type="action" label="40949" help="40950">
 					<level>0</level>
 					<data>RunPlugin(plugin://plugin.video.umbrella/?action=familyCaptureTest)</data>

@@ -15,8 +15,9 @@ from resources.lib.modules import control
 from resources.lib.modules.family_filters import (CATEGORIES, MAX_BYTES, FilterError, PlaybackFilter,
                                                   compile_timeline, merge_timelines, number, parse_file,
                                                   skip_target, subtitle_mutes, subtitle_vocabulary)
-from resources.lib.modules.family_filter_timing import (alignment_offset, episode_number, forget_alignment,
-    forget_timing, read_alignment, read_timing, save_alignment, save_timing, timing_key, validate_identity)
+from resources.lib.modules.family_filter_timing import (alignment_offset, audio_anchor_key, episode_number,
+    forget_alignment, forget_timing, read_alignment, read_audio_anchors, read_timing, save_alignment,
+    save_audio_anchors, save_timing, timing_key, validate_identity)
 from resources.lib.modules.family_filter_audit import AuditModel, audit_rows, clock
 
 HEADING = 'Umbrella Family - Filters (beta)'
@@ -163,6 +164,74 @@ def choose_fps_conversion(stream_info=None):
     if ratio == 1.0:
         return None, 'No framerate conversion (1:1)'
     return {'mode': 'affine', 'scale': ratio, 'offset': 0.0}, 'Framerate conversion: ' + label
+
+
+def _audio_sync_configured():
+    if (control.setting('family.align_server') or '').strip():
+        return True
+    if control.setting('family.stream_probe') == 'true':
+        from resources.lib.modules.family_filter_audio import find_ffmpeg
+        return bool(find_ffmpeg())
+    return False
+
+
+def audio_sync_subtitles(url, subtitle_text):
+    """Align subtitle timing against the stream's spoken audio via Speech-VAD."""
+    from resources.lib.modules.family_filter_audio import sync_subtitles_with_audio
+    server_url = (control.setting('family.align_server') or '').strip()
+    token = control.setting('family.align_token') or ''
+    progress = control.progressDialog
+    progress.create('Audio speech alignment', 'Sampling sparse audio windows to align subtitles...')
+    try:
+        return sync_subtitles_with_audio(url, subtitle_text, server_url=server_url, token=token)
+    finally:
+        progress.close()
+
+
+def audio_anchor_align_or_capture(url, data, cache_path, anchor_key, stream_info=None):
+    """Align any stream recording against saved audio fingerprints, or capture new anchors."""
+    from resources.lib.modules.family_filter_audio import (
+        align_stream_to_audio_anchors,
+        capture_reference_audio_anchors,
+    )
+    server_url = (control.setting('family.align_server') or '').strip()
+    token = control.setting('family.align_token') or ''
+    saved_anchors = read_audio_anchors(cache_path, anchor_key)
+    actions = []
+    if saved_anchors:
+        actions.append(('align', 'Align this stream using saved audio fingerprints (%d anchors)' % len(saved_anchors)))
+    actions.append(('capture', 'Capture & save audio fingerprints from this verified stream (for future rips)'))
+    selected = control.dialog.select('Audio fingerprint alignment (Tier 3)', [label for _, label in actions])
+    if not isinstance(selected, int) or selected < 0 or selected >= len(actions):
+        raise FilterError('Audio fingerprint alignment cancelled')
+    mode = actions[selected][0]
+    progress = control.progressDialog
+    if mode == 'align':
+        progress.create('Audio fingerprint alignment', 'Matching stream audio against saved reference landmarks...')
+        try:
+            return 'align', align_stream_to_audio_anchors(url, saved_anchors, server_url=server_url, token=token)
+        finally:
+            progress.close()
+    # Capture 3 well-spread non-reversible acoustic fingerprint windows across the film.
+    dur = (stream_info or {}).get('duration')
+    if not dur or dur < 120:
+        max_seg = max((seg['end'] for seg in data.get('segments') or []), default=0)
+        dur = max(max_seg + 60.0, 600.0)
+    timestamps = sorted({round(max(30.0, dur * frac), 1) for frac in (0.15, 0.50, 0.82) if dur * frac < dur - 30.0})
+    if not timestamps:
+        timestamps = [max(0.0, min(30.0, dur / 3.0))]
+    progress.create('Capture audio fingerprints', 'Extracting non-reversible acoustic landmarks from stream...')
+    try:
+        anchors = capture_reference_audio_anchors(url, timestamps, server_url=server_url, token=token)
+    finally:
+        progress.close()
+    xbmcvfs.mkdirs(control.dataPath)
+    if not save_audio_anchors(cache_path, anchor_key, anchors):
+        raise FilterError('Could not save audio fingerprint anchors')
+    control.dialog.ok(HEADING,
+        'Saved %d non-reversible audio fingerprint anchor(s) for this filter.\n'
+        'Future playbacks of other recordings/rips of this title can now align automatically via Timing tools.' % len(anchors))
+    return 'captured', None
 
 
 def provider_choices(player, clean_state, video_state, audit=False):
@@ -364,7 +433,9 @@ def prepare(player, url):
     key = timing_key(url, identity_tuple, data, subtitles)
     media_key = (timing_key(url, identity_tuple, data, subtitles, media_fingerprint=stream_info['fingerprint'])
                  if stream_info and stream_info.get('fingerprint') else None)
+    anchor_key = audio_anchor_key(identity_tuple, data) if choice != 1 else None
     scene_time_map = None
+    subtitle_time_map = None
     alignment_warnings = []
     saved = None
     saved_alignment = None
@@ -374,7 +445,10 @@ def prepare(player, url):
             if saved_alignment:
                 scene_offset = saved_alignment['scene']
                 subtitle_offset = saved_alignment['subtitle']
-                scene_time_map = saved_alignment.get('time_map')
+                if choice == 1:
+                    subtitle_time_map = saved_alignment.get('time_map')
+                else:
+                    scene_time_map = saved_alignment.get('time_map')
                 saved = (scene_offset, subtitle_offset)
                 break
         if saved is None:
@@ -391,18 +465,20 @@ def prepare(player, url):
         timing_status = 'Unchecked'
     while True:
         offset = subtitle_offset if choice == 1 else scene_offset
-        active_map = None if choice == 1 else scene_time_map
+        active_map = subtitle_time_map if choice == 1 else scene_time_map
         timeline = compile_timeline(data, {'language': 1} if choice == 1 else thresholds,
                                     offset, padding, True if choice == 1 else mute, allow_empty=bool(audit),
                                     time_map=active_map)
         if choice != 1 and subtitles is not None and subtitles['segments']:
             # Explicit word matches always silence, independent of scene-category settings.
-            subtitle_timeline = compile_timeline(subtitles, offset=subtitle_offset, padding=padding, mute=True)
+            subtitle_timeline = compile_timeline(subtitles, offset=subtitle_offset, padding=padding, mute=True,
+                                                 time_map=subtitle_time_map)
             timeline = merge_timelines(timeline, subtitle_timeline)
         rows = audit_rows(data, {'language': 1} if choice == 1 else thresholds,
                           offset, padding, True if choice == 1 else mute, time_map=active_map)
         if choice != 1 and subtitles is not None:
-            rows.extend(audit_rows(subtitles, offset=subtitle_offset, padding=padding, mute=True))
+            rows.extend(audit_rows(subtitles, offset=subtitle_offset, padding=padding, mute=True,
+                                   time_map=subtitle_time_map))
         if audit and not rows:
             raise FilterError('There are no supplied markers to audit')
         summary = [player.name, 'Selected stream: ' + release, 'Source: ' + data['source'],
@@ -493,16 +569,22 @@ def prepare(player, url):
         if decision != 2:
             raise FilterError('Filter review cancelled; playback was not started')
         # Never overwrite global defaults. Re-review every adjusted timeline.
-        if metadata.get('reference') or saved or scene_time_map or choice != 1:
+        has_sub_text = bool(subtitles is not None and subtitles.get('raw_text'))
+        show_tools = bool(metadata.get('reference') or saved or scene_time_map or subtitle_time_map or choice != 1 or
+                          (has_sub_text and _audio_sync_configured()))
+        if show_tools:
             tool_actions = [('manual', 'Enter offsets manually')]
             if metadata.get('reference'):
                 tool_actions.append(('reference', 'View reference and calculate offset / FPS from measured landmark(s)'))
-            if saved or scene_time_map:
+            if saved or scene_time_map or subtitle_time_map:
                 tool_actions.append(('forget', 'Forget saved timing / alignment and use defaults'))
             if choice != 1:
                 tool_actions.append(('sub_align', 'Align filter across versions using subtitles (offset + FPS + cut check)'))
                 fps_hint = (' (stream: %.3f fps)' % stream_info['fps']) if (stream_info and stream_info.get('fps')) else ''
                 tool_actions.append(('fps', 'Apply framerate conversion (23.976 / 24 / 25 fps)' + fps_hint))
+                tool_actions.append(('audio_align', 'Audio-sync filter (match or capture audio fingerprint)'))
+            if has_sub_text:
+                tool_actions.append(('sub_audio_sync', 'Auto-sync subtitles to stream audio (speech VAD)'))
             action = control.dialog.select('Timing tools', [label for _, label in tool_actions])
             if not isinstance(action, int) or action < 0 or action >= len(tool_actions):
                 raise FilterError('Timing adjustment cancelled')
@@ -526,6 +608,7 @@ def prepare(player, url):
                     forget_alignment(cache_path, media_key)
                 scene_offset, subtitle_offset = defaults
                 scene_time_map = None
+                subtitle_time_map = None
                 alignment_warnings = []
                 saved, saved_alignment, remember = None, None, False
                 timing_status = 'Unchecked'
@@ -545,6 +628,24 @@ def prepare(player, url):
             if chosen == 'fps':
                 scene_time_map, timing_status = choose_fps_conversion(stream_info)
                 alignment_warnings = []
+                continue
+            if chosen == 'audio_align':
+                kind, report = audio_anchor_align_or_capture(url, data, cache_path, anchor_key, stream_info=stream_info)
+                if kind == 'align' and report:
+                    scene_time_map = report['time_map']
+                    scene_offset = 0.0
+                    timing_status = report['summary']
+                    alignment_warnings = [
+                        'WARNING - UNREVIEWED EXTRA FOOTAGE: ~%.0fs added in your stream near %s-%s not in reference recording.' %
+                        (delta, clock(g_start), clock(g_end))
+                        for g_start, g_end, delta in report.get('unreviewed_gaps', [])
+                    ]
+                continue
+            if chosen == 'sub_audio_sync':
+                report = audio_sync_subtitles(url, subtitles['raw_text'])
+                subtitle_time_map = report.get('time_map')
+                subtitle_offset = 0.0 if subtitle_time_map else report['offset']
+                timing_status = report['summary']
                 continue
         if choice != 1:
             scene_offset = adjust_offset('Scene offset', scene_offset)

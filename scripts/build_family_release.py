@@ -113,13 +113,12 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: added version-agnostic alignment tools — fast HTTP Range MKV/MP4 + OpenSubtitles file-hash stream '
-        'probing (for hash-matched subtitles and URL-rotation-proof timing recall), affine framerate conversion '
-        '(23.976/24/25 fps PAL drift), subtitle-to-subtitle piecewise dialogue alignment across studio intros, '
-        'PAL speedups, and editorial cuts (with explicit unreviewed extra-footage warnings), and letterbox-trimmed '
-        'wide (+/-60s) visual landmark alignment. Retains one-time unfiltered startup, Estuary Family 4.0.2 Inter '
-        'typography, frosted-glass overlays, guarded live mode switching, and runtime fixes. '
-        'Timing/coverage remain unverified; Fire TV device and credentialed subtitle-download testing remain required.' % beta)
+        'Beta %s: added Tier 3 audio alignment — pure-Python Speech-VAD subtitle-to-audio synchronization and '
+        'spectral-peak acoustic constellation fingerprinting (via local ffmpeg on macOS/desktop or the included '
+        'self-hosted LAN/Docker companion server for Fire TV Stick). Retains Tier 1/2 HTTP Range MKV/MP4 + '
+        'OpenSubtitles file-hash probing, URL-rotation-proof timing recall, subtitle-to-subtitle piecewise warping '
+        'with unreviewed extra-footage warnings, one-time unfiltered startup, Estuary Family 4.0.2 Inter typography, '
+        'frosted-glass overlays, guarded live mode switching, and runtime fixes.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

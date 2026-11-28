@@ -169,6 +169,27 @@ Validation uses synthetic provider responses and mocked Kodi UI. A real account/
 key integration test, provider quota/error behavior, and FireStick remote/device
 validation are still required before publishing this feature. Beta 10 stays unchanged.
 
+### Tier 3 audio alignment & optional LAN companion server (beta 19)
+
+For recordings without matching subtitles (or to align CleanStream/EDL/VideoSkip filters across completely different rips regardless of resolution, HDR, cropping, or Android `RenderCapture` limitations):
+
+- **Speech-VAD subtitle-to-audio sync:** under **Adjust timing → Timing tools**, choose **Auto-sync subtitles to stream audio (speech VAD)** to probe 3–4 sparse 45-second audio windows via HTTP Range seeking, correlate vocal-band speech activity against the SRT/WebVTT timeline, and automatically detect constant studio-bumper offsets or PAL 25 fps / 24 fps drift — zero external reference database required.
+- **Acoustic constellation fingerprinting:** choose **Audio-sync filter** to either save compact, non-reversible spectral-peak hashes (~10 KB) from a verified recording in local `family_filters.db`, or automatically align any new recording/rip of that title against your saved fingerprints (supporting constant shifts, PAL/24p drift, and piecewise cut detection).
+- **Desktop vs. Fire TV Stick:**
+  - On **macOS / Linux / Windows**, leave **Optional LAN Audio Align Server URL** empty — Umbrella Family uses local `ffmpeg` automatically if installed (e.g. `brew install ffmpeg`).
+  - On **Fire TV Stick / Android Kodi**, run the included zero-dependency companion server on a Mac, Linux box, or NAS:
+
+    ```sh
+    # Directly with Python 3 + ffmpeg:
+    ALIGN_TOKEN="your-secret" python3 scripts/family_align_server.py --host 0.0.0.0 --port 8765
+
+    # Or with Docker:
+    docker build -f scripts/Dockerfile.align-server -t umbrella-align .
+    docker run -d -p 8765:8765 -e ALIGN_TOKEN="your-secret" umbrella-align
+    ```
+
+    Then set **Optional LAN Audio Align Server URL** (e.g. `http://192.168.1.50:8765`) and **Access token** under **Settings → Playback → Family Filters (beta)**. Stream URLs and tokens are never logged, `ffmpeg` is restricted to `-protocol_whitelist http,https,tcp,tls,crypto`, and private/loopback stream targets are blocked by default unless `--allow-private-streams` is enabled.
+
 ### Version-agnostic stream probing & cross-edition alignment (beta 18)
 
 Pure-Python alignment tools (no `ffmpeg` or external binaries required — runs identically on Fire TV Stick and macOS before playback starts):

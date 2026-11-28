@@ -9,6 +9,9 @@ from datetime import datetime
 from xml.etree import ElementTree
 
 
+# Local-only secrets never exported in preference backups:
+# family.align_token
+
 ALLOWED_SETTINGS = frozenset("""
 appearance.1
 icon.logos
@@ -105,6 +108,7 @@ family.show_status
 family.preferred
 family.remember_timing
 family.stream_probe
+family.align_server
 family.capture_test
 family.server
 family.folder
