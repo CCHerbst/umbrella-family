@@ -1,0 +1,1010 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Umbrella Family · Filter Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #080d14;
+      --bg-glow-1: rgba(94, 234, 212, 0.09);
+      --bg-glow-2: rgba(245, 196, 105, 0.06);
+      --surface: rgba(15, 23, 36, 0.88);
+      --surface-solid: #101927;
+      --surface-2: rgba(255, 255, 255, 0.035);
+      --surface-3: rgba(255, 255, 255, 0.065);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ink: #f1f5f9;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --teal: #5eead4;
+      --teal-ink: #06131a;
+      --teal-soft: rgba(94, 234, 212, 0.12);
+      --amber: #f5c469;
+      --amber-soft: rgba(245, 196, 105, 0.12);
+      --orange: #fb923c;
+      --rose: #fb7185;
+      --rose-soft: rgba(251, 113, 133, 0.14);
+      --crimson: #f43f5e;
+      --sky: #38bdf8;
+      --sky-soft: rgba(56, 189, 248, 0.14);
+      --radius: 14px;
+      --radius-sm: 9px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font: 14px/1.5 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(900px 460px at 8% -10%, var(--bg-glow-1), transparent 62%),
+        radial-gradient(760px 420px at 92% 0%, var(--bg-glow-2), transparent 58%),
+        var(--bg);
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--teal); text-decoration: none; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 22px;
+      background: rgba(8, 13, 20, 0.88);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; font-size: 16px; letter-spacing: -0.025em; }
+    .brand-mark {
+      width: 30px; height: 30px; border-radius: 9px;
+      background: linear-gradient(135deg, var(--teal), #2dd4bf);
+      color: var(--teal-ink); display: grid; place-items: center; font-weight: 800; font-size: 13px;
+    }
+    .brand-sub { color: var(--muted); font-weight: 500; font-size: 12.5px; margin-left: 4px; }
+    .kodi-url-bar {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--surface-2); border: 1px solid var(--border-strong);
+      border-radius: 999px; padding: 5px 8px 5px 14px; font-size: 12.5px;
+    }
+    .kodi-url-bar span { color: var(--muted); }
+    .kodi-url-bar code {
+      color: var(--teal); font: 500 12.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+
+    .layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: calc(100vh - 61px); }
+    .sidebar {
+      border-right: 1px solid var(--border); background: rgba(11, 18, 28, 0.65);
+      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .workspace { padding: 20px 24px 48px; max-width: 1440px; width: 100%; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 14px; border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong); background: var(--surface-2);
+      color: var(--ink); font-weight: 600; font-size: 13px; cursor: pointer;
+      transition: background 120ms, border-color 120ms, transform 100ms; white-space: nowrap;
+    }
+    .btn:hover { background: var(--surface-3); border-color: rgba(255, 255, 255, 0.25); }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary { background: var(--teal); color: var(--teal-ink); border-color: transparent; }
+    .btn-primary:hover { background: #7bf0de; border-color: transparent; }
+    .btn-sky { background: var(--sky-soft); border-color: rgba(56, 189, 248, 0.35); color: var(--sky); }
+    .btn-amber { background: var(--amber-soft); border-color: rgba(245, 196, 105, 0.35); color: var(--amber); }
+    .btn-danger { background: var(--rose-soft); border-color: rgba(251, 113, 133, 0.35); color: var(--rose); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+    .btn-icon { padding: 5px 8px; font-size: 12px; }
+
+    .input, .select, .textarea {
+      width: 100%; background: rgba(8, 13, 20, 0.72); border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm); padding: 8px 11px; color: var(--ink); font-size: 13.5px; outline: none;
+    }
+    .input:focus, .select:focus, .textarea:focus { border-color: var(--teal); }
+    .textarea { resize: vertical; min-height: 76px; }
+    label.field-label {
+      display: block; font-size: 11.5px; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted); margin-bottom: 5px;
+    }
+
+    .sidebar-head { display: flex; gap: 8px; align-items: center; }
+    .filter-pills { display: flex; gap: 6px; }
+    .pill {
+      flex: 1; padding: 5px 8px; font-size: 12px; font-weight: 600; text-align: center;
+      border-radius: 999px; border: 1px solid var(--border); background: transparent;
+      color: var(--muted); cursor: pointer;
+    }
+    .pill.active { background: var(--teal-soft); border-color: rgba(94, 234, 212, 0.35); color: var(--teal); }
+    .sheet-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: calc(100vh - 210px); padding-right: 2px; }
+    .sheet-card {
+      text-align: left; padding: 11px 12px; border-radius: 11px;
+      border: 1px solid var(--border); background: var(--surface-2); cursor: pointer;
+      transition: border-color 120ms, background 120ms;
+    }
+    .sheet-card:hover { background: var(--surface-3); border-color: var(--border-strong); }
+    .sheet-card.active { background: rgba(94, 234, 212, 0.09); border-color: rgba(94, 234, 212, 0.48); }
+    .sheet-card-title { font-weight: 600; font-size: 13.5px; color: var(--ink); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .sheet-card-meta { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .badge {
+      display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 600; background: var(--surface-3); color: var(--muted);
+    }
+    .badge-teal { background: var(--teal-soft); color: var(--teal); }
+    .badge-amber { background: var(--amber-soft); color: var(--amber); }
+    .badge-sky { background: var(--sky-soft); color: var(--sky); }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px 20px; margin-bottom: 18px; backdrop-filter: blur(12px);
+    }
+    .card-header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .card-title { font-size: 15px; font-weight: 700; letter-spacing: -0.015em; margin: 0; }
+    .card-sub { font-size: 12.5px; color: var(--muted); margin: 2px 0 0; }
+
+    .grid-meta { display: grid; grid-template-columns: 2fr 90px 1.2fr 140px; gap: 12px; margin-bottom: 12px; }
+    .grid-meta-2 { display: grid; grid-template-columns: 1.2fr 1.3fr 1fr 1.8fr; gap: 12px; }
+    .grid-ep { display: grid; grid-template-columns: 110px 110px 1fr; gap: 12px; margin-bottom: 12px; }
+    .imdb-wrap { position: relative; }
+    .imdb-row { display: flex; gap: 6px; }
+    .imdb-dropdown {
+      position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40;
+      background: #0d1624; border: 1px solid var(--border-strong); border-radius: 10px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6); max-height: 260px; overflow-y: auto; display: none;
+    }
+    .imdb-dropdown.open { display: block; }
+    .imdb-item {
+      width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--border);
+      padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; font-size: 13px;
+    }
+    .imdb-item:last-child { border-bottom: 0; }
+    .imdb-item:hover { background: var(--teal-soft); }
+
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    table.cues { width: 100%; border-collapse: collapse; min-width: 1040px; }
+    table.cues th {
+      text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted); padding: 10px 8px;
+      background: rgba(255, 255, 255, 0.03); border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    table.cues td { padding: 6px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    table.cues tr:last-child td { border-bottom: 0; }
+    table.cues tr.disabled-row { opacity: 0.42; }
+    table.cues input.cell, table.cues select.cell {
+      width: 100%; background: rgba(8, 13, 20, 0.65); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 6px; padding: 6px 7px; font-size: 12.5px; color: var(--ink);
+    }
+    table.cues input.cell:focus, table.cues select.cell:focus { border-color: var(--teal); outline: none; }
+    table.cues input.clock { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; width: 92px; text-align: center; }
+    .dur-pill { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+    .int-low { color: var(--teal) !important; }
+    .int-moderate { color: var(--sky) !important; }
+    .int-high { color: var(--amber) !important; font-weight: 600; }
+    .int-very_high { color: var(--orange) !important; font-weight: 600; }
+    .int-severe { color: var(--crimson) !important; font-weight: 700; }
+
+    /* Multi-category chip picker */
+    .cat-cell { position: relative; min-width: 155px; }
+    .cat-trigger {
+      width: 100%; min-height: 31px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+      padding: 4px 6px; background: rgba(8, 13, 20, 0.65); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 6px; cursor: pointer; text-align: left;
+    }
+    .cat-trigger:hover { border-color: var(--teal); }
+    .cat-chip {
+      display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: var(--teal-soft); color: var(--teal); line-height: 1.4;
+    }
+    .cat-popover {
+      position: fixed; z-index: 90; width: 210px; padding: 8px;
+      background: #0d1624; border: 1px solid var(--border-strong); border-radius: 10px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72); display: none;
+    }
+    .cat-popover.open { display: block; }
+    .cat-opt {
+      display: flex; align-items: center; gap: 8px; padding: 5px 7px; border-radius: 6px;
+      font-size: 12.5px; cursor: pointer; user-select: none;
+    }
+    .cat-opt:hover { background: var(--surface-3); }
+
+    .toolbar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+    .stats-bar {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted);
+    }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 60; background: rgba(4, 8, 14, 0.78);
+      backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(780px, 100%); max-height: 90vh; overflow-y: auto;
+      background: var(--surface-solid); border: 1px solid var(--border-strong);
+      border-radius: var(--radius); padding: 22px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .modal h2 { margin: 0 0 6px; font-size: 17px; }
+    .modal pre {
+      background: #070b11; border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; overflow-x: auto; max-height: 440px;
+      font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #cbd5e1; white-space: pre;
+    }
+    .modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+    .preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+    .preset-btn {
+      text-align: left; padding: 12px 14px; border-radius: 10px;
+      border: 1px solid var(--border-strong); background: var(--surface-2); cursor: pointer;
+    }
+    .preset-btn:hover { background: var(--teal-soft); border-color: rgba(94, 234, 212, 0.45); }
+    .preset-btn strong { display: block; font-size: 13.5px; color: var(--ink); }
+    .preset-btn span { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; z-index: 80;
+      padding: 11px 16px; border-radius: 10px; background: #10242c;
+      border: 1px solid rgba(94, 234, 212, 0.45); color: var(--ink);
+      font-weight: 600; font-size: 13px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity 180ms, transform 180ms;
+    }
+    .toast.error { background: #2c121b; border-color: rgba(251, 113, 133, 0.5); }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    details.ref-box { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); }
+    details.ref-box summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    .ref-grid { display: grid; grid-template-columns: 160px 1fr; gap: 10px; margin-top: 10px; }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+      .sheet-list { max-height: 240px; }
+      .grid-meta, .grid-meta-2, .grid-ep, .preset-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">UF</span>
+      <span>Umbrella Family <span class="brand-sub">Filter Studio · MCF 1.1.0</span></span>
+    </div>
+    <div class="kodi-url-bar">
+      <span>Kodi server URL:</span>
+      <code id="server-url"></code>
+      <button class="btn btn-sm" id="copy-server-url" type="button">Copy</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <input class="input" id="search-input" type="search" placeholder="Search title, IMDb, age group...">
+        <button class="btn btn-primary" id="new-btn" type="button">+ New</button>
+      </div>
+      <div class="filter-pills">
+        <button class="pill active" data-type="all" type="button">All</button>
+        <button class="pill" data-type="movie" type="button">Movies</button>
+        <button class="pill" data-type="episode" type="button">TV Episodes</button>
+      </div>
+      <div class="sheet-list" id="sheet-list"></div>
+    </aside>
+
+    <main class="workspace">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h1 class="card-title" id="editor-heading">New Filter Sheet</h1>
+            <p class="card-sub">Standard <strong>MovieContentFilter 1.1.0 (.mcf)</strong> with multi-version age groups — pulls directly into Umbrella Family on Kodi.</p>
+          </div>
+          <div class="toolbar">
+            <button class="btn btn-primary" id="save-btn" type="button">Save Filter</button>
+            <button class="btn btn-sky" id="age-version-btn" type="button" style="display:none;">+ Age-Group Version</button>
+            <button class="btn btn-danger" id="delete-btn" type="button" style="display:none;">Delete</button>
+          </div>
+        </div>
+
+        <div class="grid-meta">
+          <div class="imdb-wrap">
+            <label class="field-label" for="f-title">Title (type to search IMDb)</label>
+            <div class="imdb-row">
+              <input class="input" id="f-title" placeholder="e.g. Titanic">
+              <button class="btn" id="imdb-search-btn" type="button">Lookup IMDb</button>
+            </div>
+            <div class="imdb-dropdown" id="imdb-dropdown"></div>
+          </div>
+          <div>
+            <label class="field-label" for="f-year">Year</label>
+            <input class="input" id="f-year" type="number" min="1880" max="2100" placeholder="1997">
+          </div>
+          <div>
+            <label class="field-label" for="f-imdb">IMDb ID</label>
+            <input class="input" id="f-imdb" placeholder="tt0120338">
+          </div>
+          <div>
+            <label class="field-label" for="f-type">Type</label>
+            <select class="select" id="f-type">
+              <option value="movie">Movie</option>
+              <option value="episode">TV Episode</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-ep" id="episode-fields" style="display:none;">
+          <div>
+            <label class="field-label" for="f-season">Season</label>
+            <input class="input" id="f-season" type="number" min="0" max="999" placeholder="1">
+          </div>
+          <div>
+            <label class="field-label" for="f-episode">Episode</label>
+            <input class="input" id="f-episode" type="number" min="1" max="9999" placeholder="1">
+          </div>
+          <div style="display:flex;align-items:flex-end;color:var(--muted);font-size:12.5px;padding-bottom:8px;">
+            Use the TV show's parent IMDb ID (e.g. <code style="margin:0 4px;color:var(--teal);">tt0386676</code>) plus exact Season &amp; Episode.
+          </div>
+        </div>
+
+        <div class="grid-meta-2">
+          <div>
+            <label class="field-label" for="f-version">Version / Age Group</label>
+            <input class="input" id="f-version" list="version-presets" placeholder="e.g. Kids (8+), Teens (13+)">
+            <datalist id="version-presets">
+              <option value="All Ages (G/PG)">
+              <option value="Kids (8+)">
+              <option value="Tweens (11+)">
+              <option value="Teens (13+)">
+              <option value="Older Teens (16+)">
+              <option value="Standard">
+            </datalist>
+          </div>
+          <div>
+            <label class="field-label" for="f-edition">Edition / Release</label>
+            <input class="input" id="f-edition" placeholder="e.g. Theatrical Blu-ray">
+          </div>
+          <div>
+            <label class="field-label" for="f-author">Author</label>
+            <input class="input" id="f-author" placeholder="e.g. Mom & Dad">
+          </div>
+          <div>
+            <label class="field-label" for="f-notes">Coverage Notes</label>
+            <input class="input" id="f-notes" placeholder="Notes shown in Kodi review">
+          </div>
+        </div>
+
+        <details class="ref-box">
+          <summary>Optional Reference Landmark (enables 1-click manual timing calibration in Kodi)</summary>
+          <div class="ref-grid">
+            <div>
+              <label class="field-label" for="f-reftime">Landmark Time (HH:MM:SS)</label>
+              <input class="input" id="f-reftime" placeholder="00:02:18">
+            </div>
+            <div>
+              <label class="field-label" for="f-refdesc">Landmark Description</label>
+              <input class="input" id="f-refdesc" placeholder="e.g. First frame when title card 'TITANIC' fades in">
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Scene Table · Category &amp; Intensity</h2>
+            <p class="card-sub">Check/uncheck rows for this age-group version, or use quick intensity buttons to tailor what gets skipped or muted.</p>
+          </div>
+          <div class="toolbar">
+            <button class="btn btn-amber" id="open-paste-btn" type="button">Paste Table / Markdown</button>
+            <button class="btn" id="add-row-btn" type="button">+ Add Row</button>
+            <button class="btn btn-sm" id="sort-btn" type="button">Sort</button>
+            <button class="btn btn-sm" data-min-int="low" type="button">All</button>
+            <button class="btn btn-sm" data-min-int="moderate" type="button">Moderate+</button>
+            <button class="btn btn-sm" data-min-int="high" type="button">High+</button>
+            <button class="btn btn-sm" data-min-int="very_high" type="button">Very High+</button>
+            <button class="btn btn-sm" data-min-int="severe" type="button">Severe Only</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="cues">
+            <thead>
+              <tr>
+                <th style="width:34px;text-align:center;">On</th>
+                <th style="width:98px;">Start</th>
+                <th style="width:98px;">End</th>
+                <th style="width:54px;">Len</th>
+                <th style="min-width:175px;">Situation</th>
+                <th style="min-width:205px;">Reason for Concern</th>
+                <th style="min-width:160px;">Categories</th>
+                <th style="width:116px;">Intensity</th>
+                <th style="width:82px;">Action</th>
+                <th style="width:40px;"></th>
+              </tr>
+            </thead>
+            <tbody id="cue-body"></tbody>
+          </table>
+        </div>
+
+        <div class="stats-bar">
+          <div id="stats-text">0 enabled cues</div>
+          <div class="toolbar">
+            <button class="btn btn-sm" id="preview-mcf-btn" type="button">Preview .mcf</button>
+            <a class="btn btn-sm" id="dl-mcf" href="#" style="display:none;">Download .mcf</a>
+            <a class="btn btn-sm" id="dl-edl" href="#" style="display:none;">Download .edl</a>
+            <a class="btn btn-sm" id="dl-skp" href="#" style="display:none;">Download .skp</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Paste Table Modal -->
+  <div class="modal-backdrop" id="paste-modal">
+    <div class="modal">
+      <h2>Paste Scene Table / Markdown</h2>
+      <p class="card-sub" style="margin-bottom:12px;">
+        Supports 3-column tables (<code>Time frame | Situation | Reason</code>) or 5-column tables (<code>Time frame | Situation | Reason | Category | Intensity</code>) from Markdown, Excel, or Google Sheets.
+      </p>
+      <textarea class="textarea" id="paste-text" style="min-height:220px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;" placeholder="| Time frame | Situation | Reason for concern | Category | Intensity |&#10;|---|---|---|---|---|&#10;| 00:09:45–00:11:30 | Recovery of Rose's portrait | Nude drawing. | nudity | moderate |&#10;| **01:24–01:29** | Jack draws Rose | Visible nudity. | nudity | severe |"></textarea>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:10px;">
+        <label style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;">
+          2-part timestamps (like <code>01:24</code>):
+          <select class="select" id="paste-mode" style="width:auto;padding:5px 10px;font-size:12.5px;">
+            <option value="auto" selected>Auto-detect (HH:MM vs MM:SS)</option>
+            <option value="hm">Treat as Hours:Minutes (HH:MM)</option>
+            <option value="ms">Treat as Minutes:Seconds (MM:SS)</option>
+          </select>
+        </label>
+        <label style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;">
+          <input type="checkbox" id="paste-replace" checked> Replace current rows
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" id="close-paste-btn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="run-paste-btn" type="button">Import Rows</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Age-Group Version Modal -->
+  <div class="modal-backdrop" id="version-modal">
+    <div class="modal">
+      <h2>Create New Age-Group Version</h2>
+      <p class="card-sub">Clones all timestamps from this title into a separate selectable version in Kodi, pre-filtering rows by intensity.</p>
+      <div class="preset-grid">
+        <button type="button" class="preset-btn" data-ver="Kids (8+)" data-min="low">
+          <strong>Kids (8+) · Strict</strong>
+          <span>Enables Low, Moderate, High, Very High &amp; Severe scenes.</span>
+        </button>
+        <button type="button" class="preset-btn" data-ver="Tweens (11+)" data-min="moderate">
+          <strong>Tweens (11+) · Balanced</strong>
+          <span>Enables Moderate, High, Very High &amp; Severe scenes.</span>
+        </button>
+        <button type="button" class="preset-btn" data-ver="Teens (13+)" data-min="high">
+          <strong>Teens (13+) · Standard</strong>
+          <span>Enables High, Very High &amp; Severe scenes only.</span>
+        </button>
+        <button type="button" class="preset-btn" data-ver="Older Teens (16+)" data-min="very_high">
+          <strong>Older Teens (16+) · Light</strong>
+          <span>Enables Very High &amp; Severe scenes only.</span>
+        </button>
+      </div>
+      <div style="margin-top:14px;">
+        <label class="field-label" for="custom-ver-name">Or enter a custom version name</label>
+        <div style="display:flex;gap:8px;">
+          <input class="input" id="custom-ver-name" placeholder="e.g. Family Movie Night (No Violence)">
+          <button class="btn btn-primary" id="create-custom-ver-btn" type="button">Clone As-Is</button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" id="close-version-btn" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MCF Preview Modal -->
+  <div class="modal-backdrop" id="preview-modal">
+    <div class="modal">
+      <h2>Standard MovieContentFilter 1.1.0 (.mcf)</h2>
+      <p class="card-sub" style="margin-bottom:10px;">Served to Umbrella Family at <code id="preview-url"></code></p>
+      <pre id="preview-code"></pre>
+      <div class="modal-actions">
+        <button class="btn" id="copy-mcf-btn" type="button">Copy .mcf</button>
+        <button class="btn btn-primary" id="close-preview-btn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cat-popover" id="cat-popover"></div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+  (() => {
+    const CATEGORIES = [
+      ['nudity', 'Nudity'],
+      ['sex', 'Sex'],
+      ['violence', 'Violence'],
+      ['abuse', 'Abuse'],
+      ['language', 'Language'],
+      ['drugs', 'Drugs / Alcohol'],
+      ['fear', 'Fear / Distress'],
+      ['suicide', 'Suicide'],
+      ['other', 'Other'],
+    ];
+    const INTENSITIES = [
+      ['low', 'Low'],
+      ['moderate', 'Moderate'],
+      ['high', 'High'],
+      ['very_high', 'Very High'],
+      ['severe', 'Severe'],
+    ];
+    const INTENSITY_RANK = { low: 0, moderate: 1, high: 2, very_high: 3, severe: 4 };
+
+    let sheets = [];
+    let filterType = 'all';
+    let currentId = null;
+    let rows = [];
+
+    const $ = id => document.getElementById(id);
+    const toast = (msg, isErr = false) => {
+      const el = $('toast');
+      el.textContent = msg;
+      el.className = 'toast show' + (isErr ? ' error' : '');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove('show'), 3200);
+    };
+
+    const fmtClock = sec => {
+      const s = Math.max(0, Number(sec) || 0);
+      const whole = Math.round(s);
+      const h = Math.floor(whole / 3600);
+      const m = Math.floor((whole % 3600) / 60);
+      const r = whole % 60;
+      const frac = Math.abs(s - whole) > 0.01 ? ('.' + String(Math.round((s % 1) * 1000)).padStart(3, '0')) : '';
+      return [h, m, r].map(n => String(n).padStart(2, '0')).join(':') + frac;
+    };
+
+    const parseClock = raw => {
+      const str = String(raw || '').trim().replace(',', '.');
+      if (!str) return NaN;
+      if (/^\d+(\.\d+)?$/.test(str)) return Number(str);
+      const parts = str.split(':');
+      if (parts.length === 3) {
+        const [h, m, s] = parts.map(Number);
+        if ([h, m, s].some(Number.isNaN) || h < 0 || m < 0 || m >= 60 || s < 0 || s >= 60) return NaN;
+        return h * 3600 + m * 60 + s;
+      }
+      if (parts.length === 2) {
+        const [m, s] = parts.map(Number);
+        if ([m, s].some(Number.isNaN) || m < 0 || s < 0 || s >= 60) return NaN;
+        return m * 60 + s;
+      }
+      return NaN;
+    };
+
+    const fmtDur = sec => {
+      if (!(sec > 0)) return '—';
+      const total = Math.round(sec);
+      const m = Math.floor(total / 60);
+      const s = total % 60;
+      return m >= 60 ? `${Math.floor(m / 60)}h${m % 60}m` : (m > 0 ? `${m}m${s ? s + 's' : ''}` : `${s}s`);
+    };
+
+    const esc = s => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    const api = async (url, opts = {}) => {
+      const res = await fetch(url, { headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }, ...opts });
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.includes('application/json') ? await res.json() : await res.text();
+      if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
+      return data;
+    };
+
+    $('server-url').textContent = window.location.origin;
+    $('copy-server-url').addEventListener('click', () => {
+      navigator.clipboard?.writeText(window.location.origin).then(() => toast('Server URL copied for Kodi settings'));
+    });
+
+    function renderSidebar() {
+      const q = $('search-input').value.trim().toLowerCase();
+      const filtered = sheets.filter(s => {
+        if (filterType !== 'all' && s.media_type !== filterType) return false;
+        if (!q) return true;
+        return [s.title, s.imdb, s.version_label, s.edition, s.notes].some(v => String(v || '').toLowerCase().includes(q));
+      });
+      const list = $('sheet-list');
+      if (!filtered.length) {
+        list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--dim);font-size:13px;">No saved filters match. Click <strong>+ New</strong> to create one.</div>';
+        return;
+      }
+      list.innerHTML = filtered.map(s => {
+        const ep = s.media_type === 'episode' ? `S${String(s.season).padStart(2,'0')}E${String(s.episode).padStart(2,'0')}` : (s.year || '');
+        return `
+          <button type="button" class="sheet-card ${s.id === currentId ? 'active' : ''}" data-id="${esc(s.id)}">
+            <div class="sheet-card-title">
+              <span>${esc(s.title)} ${ep ? `<span style="color:var(--muted);font-weight:500;">(${esc(ep)})</span>` : ''}</span>
+            </div>
+            <div class="sheet-card-meta">
+              ${s.version_label ? `<span class="badge badge-sky">${esc(s.version_label)}</span>` : ''}
+              <span class="badge">${esc(s.imdb)}</span>
+              <span class="badge badge-teal">${s.skip_count} skip</span>
+              ${s.mute_count ? `<span class="badge badge-amber">${s.mute_count} mute</span>` : ''}
+            </div>
+          </button>`;
+      }).join('');
+      list.querySelectorAll('.sheet-card').forEach(btn => {
+        btn.addEventListener('click', () => loadSheet(btn.dataset.id));
+      });
+    }
+
+    function updateStats() {
+      let enabled = 0, skips = 0, mutes = 0, totalSec = 0;
+      for (const r of rows) {
+        if (!r.enabled) continue;
+        enabled++;
+        if (r.action === 'mute') mutes++; else skips++;
+        if (r.end > r.start) totalSec += (r.end - r.start);
+      }
+      $('stats-text').textContent = `${enabled} of ${rows.length} cues enabled · ${skips} skip · ${mutes} mute · ${fmtDur(totalSec)} total`;
+    }
+
+    function renderRows() {
+      const tbody = $('cue-body');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--dim);">No time ranges yet. Click <strong>+ Add Row</strong> or <strong>Paste Table / Markdown</strong>.</td></tr>';
+        updateStats();
+        return;
+      }
+      const catLabel = Object.fromEntries(CATEGORIES);
+      tbody.innerHTML = rows.map((r, i) => {
+        const cats = Array.isArray(r.categories) && r.categories.length ? r.categories : [r.category || 'other'];
+        r.categories = cats;
+        return `
+        <tr class="${r.enabled ? '' : 'disabled-row'}" data-idx="${i}">
+          <td style="text-align:center;"><input type="checkbox" class="f-en" ${r.enabled ? 'checked' : ''}></td>
+          <td><input class="cell clock f-start" value="${esc(fmtClock(r.start))}"></td>
+          <td><input class="cell clock f-end" value="${esc(fmtClock(r.end))}"></td>
+          <td><span class="dur-pill">${fmtDur(r.end - r.start)}</span></td>
+          <td><input class="cell f-sit" value="${esc(r.situation)}" placeholder="Scene description"></td>
+          <td><input class="cell f-reason" value="${esc(r.reason)}" placeholder="Reason for concern"></td>
+          <td class="cat-cell">
+            <button type="button" class="cat-trigger f-cat-btn" title="Select one or more categories">
+              ${cats.map(c => `<span class="cat-chip">${esc(catLabel[c] || c)}</span>`).join('')}
+            </button>
+          </td>
+          <td>
+            <select class="cell f-int int-${esc(r.intensity || 'moderate')}">
+              ${INTENSITIES.map(([val, lbl]) => `<option value="${val}" ${(r.intensity || 'moderate') === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+            </select>
+          </td>
+          <td>
+            <select class="cell f-act">
+              <option value="skip" ${r.action === 'skip' ? 'selected' : ''}>Skip</option>
+              <option value="mute" ${r.action === 'mute' ? 'selected' : ''}>Mute</option>
+            </select>
+          </td>
+          <td style="text-align:center;"><button class="btn btn-icon btn-danger f-del" type="button" title="Remove row">✕</button></td>
+        </tr>`;
+      }).join('');
+
+      tbody.querySelectorAll('tr').forEach(tr => {
+        const idx = Number(tr.dataset.idx);
+        const row = rows[idx];
+        tr.querySelector('.f-en').addEventListener('change', e => {
+          row.enabled = e.target.checked;
+          tr.classList.toggle('disabled-row', !row.enabled);
+          updateStats();
+        });
+        const updateTimes = () => {
+          const s = parseClock(tr.querySelector('.f-start').value);
+          const e = parseClock(tr.querySelector('.f-end').value);
+          if (!Number.isNaN(s)) row.start = s;
+          if (!Number.isNaN(e)) row.end = e;
+          tr.querySelector('.dur-pill').textContent = fmtDur(row.end - row.start);
+          updateStats();
+        };
+        tr.querySelector('.f-start').addEventListener('change', updateTimes);
+        tr.querySelector('.f-end').addEventListener('change', updateTimes);
+        tr.querySelector('.f-sit').addEventListener('input', e => { row.situation = e.target.value; });
+        tr.querySelector('.f-reason').addEventListener('input', e => { row.reason = e.target.value; });
+        tr.querySelector('.f-cat-btn').addEventListener('click', e => {
+          e.stopPropagation();
+          openCatPopover(idx, e.currentTarget);
+        });
+        tr.querySelector('.f-int').addEventListener('change', e => {
+          row.intensity = e.target.value;
+          e.target.className = 'cell f-int int-' + row.intensity;
+        });
+        tr.querySelector('.f-act').addEventListener('change', e => { row.action = e.target.value; updateStats(); });
+        tr.querySelector('.f-del').addEventListener('click', () => {
+          rows.splice(idx, 1);
+          renderRows();
+        });
+      });
+      updateStats();
+    }
+
+    let activeCatRow = null;
+    function openCatPopover(rowIdx, anchorEl) {
+      const pop = $('cat-popover');
+      if (activeCatRow === rowIdx && pop.classList.contains('open')) {
+        pop.classList.remove('open');
+        activeCatRow = null;
+        return;
+      }
+      activeCatRow = rowIdx;
+      const row = rows[rowIdx];
+      const current = new Set(row.categories || ['other']);
+      pop.innerHTML = CATEGORIES.map(([val, lbl]) => `
+        <label class="cat-opt">
+          <input type="checkbox" value="${val}" ${current.has(val) ? 'checked' : ''}>
+          <span>${esc(lbl)}</span>
+        </label>`).join('');
+      const rect = anchorEl.getBoundingClientRect();
+      const top = Math.min(window.innerHeight - 290, rect.bottom + 4);
+      const left = Math.min(window.innerWidth - 220, Math.max(8, rect.left));
+      pop.style.top = Math.max(8, top) + 'px';
+      pop.style.left = left + 'px';
+      pop.classList.add('open');
+      pop.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const picked = Array.from(pop.querySelectorAll('input:checked')).map(x => x.value);
+          row.categories = picked.length ? picked : ['other'];
+          const catLabel = Object.fromEntries(CATEGORIES);
+          anchorEl.innerHTML = row.categories.map(c => `<span class="cat-chip">${esc(catLabel[c] || c)}</span>`).join('');
+        });
+      });
+    }
+    document.addEventListener('click', e => {
+      if (!e.target.closest('#cat-popover') && !e.target.closest('.f-cat-btn')) {
+        $('cat-popover').classList.remove('open');
+        activeCatRow = null;
+      }
+    });
+
+    function setDownloadLinks(id) {
+      const show = Boolean(id);
+      $('age-version-btn').style.display = show ? '' : 'none';
+      $('delete-btn').style.display = show ? '' : 'none';
+      for (const ext of ['mcf', 'edl', 'skp']) {
+        const a = $('dl-' + ext);
+        a.style.display = show ? '' : 'none';
+        if (show) { a.href = `/api/filters/${id}.${ext}`; a.setAttribute('download', ''); }
+      }
+    }
+
+    function toggleEpisodeFields() {
+      $('episode-fields').style.display = $('f-type').value === 'episode' ? '' : 'none';
+    }
+
+    function populateForm(sheet) {
+      currentId = sheet ? sheet.id : null;
+      const verSuffix = sheet?.version_label ? ` · ${sheet.version_label}` : '';
+      $('editor-heading').textContent = sheet ? `${sheet.title}${sheet.year ? ' (' + sheet.year + ')' : ''}${verSuffix}` : 'New Filter Sheet';
+      $('f-title').value = sheet?.title || '';
+      $('f-year').value = sheet?.year ?? '';
+      $('f-imdb').value = sheet?.imdb || '';
+      $('f-type').value = sheet?.media_type || 'movie';
+      $('f-season').value = sheet?.season ?? '';
+      $('f-episode').value = sheet?.episode ?? '';
+      $('f-version').value = sheet?.version_label || 'Standard';
+      $('f-edition').value = sheet?.edition || '';
+      $('f-author').value = sheet?.author || '';
+      $('f-notes').value = sheet?.notes || '';
+      $('f-reftime').value = sheet?.reference_time != null ? fmtClock(sheet.reference_time) : '';
+      $('f-refdesc').value = sheet?.reference_desc || '';
+      rows = (sheet?.segments || []).map(s => ({
+        ...s,
+        categories: Array.isArray(s.categories) && s.categories.length ? [...s.categories] : [s.category || 'other'],
+        intensity: s.intensity || 'moderate',
+      }));
+      toggleEpisodeFields();
+      setDownloadLinks(currentId);
+      renderSidebar();
+      renderRows();
+    }
+
+    function collectPayload() {
+      return {
+        title: $('f-title').value.trim(),
+        year: $('f-year').value ? Number($('f-year').value) : null,
+        imdb: $('f-imdb').value.trim(),
+        media_type: $('f-type').value,
+        season: $('f-type').value === 'episode' && $('f-season').value !== '' ? Number($('f-season').value) : null,
+        episode: $('f-type').value === 'episode' && $('f-episode').value !== '' ? Number($('f-episode').value) : null,
+        version_label: $('f-version').value.trim() || 'Standard',
+        edition: $('f-edition').value.trim() || 'Standard Release',
+        author: $('f-author').value.trim(),
+        notes: $('f-notes').value.trim(),
+        reference_time: $('f-reftime').value.trim() || null,
+        reference_desc: $('f-refdesc').value.trim(),
+        segments: rows,
+      };
+    }
+
+    async function refreshLibrary(selectId = null) {
+      const data = await api('/api/filters');
+      sheets = data.filters || [];
+      renderSidebar();
+      if (selectId) await loadSheet(selectId);
+      else if (!currentId && sheets.length) await loadSheet(sheets[0].id);
+    }
+
+    async function loadSheet(id) {
+      try { populateForm(await api('/api/filters/' + id)); }
+      catch (e) { toast(e.message, true); }
+    }
+
+    $('f-type').addEventListener('change', toggleEpisodeFields);
+    $('search-input').addEventListener('input', renderSidebar);
+    document.querySelectorAll('.pill').forEach(p => {
+      p.addEventListener('click', () => {
+        document.querySelectorAll('.pill').forEach(x => x.classList.remove('active'));
+        p.classList.add('active');
+        filterType = p.dataset.type;
+        renderSidebar();
+      });
+    });
+
+    $('new-btn').addEventListener('click', () => {
+      populateForm(null);
+      rows = [{ start: 0, end: 60, situation: '', reason: '', categories: ['other'], intensity: 'moderate', action: 'skip', enabled: true }];
+      renderRows();
+      $('f-title').focus();
+    });
+
+    $('add-row-btn').addEventListener('click', () => {
+      const lastEnd = rows.length ? rows[rows.length - 1].end : 0;
+      rows.push({ start: lastEnd, end: lastEnd + 60, situation: '', reason: '', categories: ['other'], intensity: 'moderate', action: 'skip', enabled: true });
+      renderRows();
+    });
+
+    $('sort-btn').addEventListener('click', () => {
+      rows.sort((a, b) => a.start - b.start || a.end - b.end);
+      renderRows();
+      toast('Sorted chronologically');
+    });
+
+    document.querySelectorAll('[data-min-int]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const minRank = INTENSITY_RANK[btn.dataset.minInt] ?? 0;
+        rows.forEach(r => { r.enabled = (INTENSITY_RANK[r.intensity || 'moderate'] ?? 1) >= minRank; });
+        renderRows();
+        toast(`Enabled ${btn.textContent} rows`);
+      });
+    });
+
+    $('save-btn').addEventListener('click', async () => {
+      try {
+        const payload = collectPayload();
+        const saved = currentId
+          ? await api('/api/filters/' + currentId, { method: 'PUT', body: JSON.stringify(payload) })
+          : await api('/api/filters', { method: 'POST', body: JSON.stringify(payload) });
+        await refreshLibrary(saved.id);
+        toast('Saved! Ready to pull from Kodi.');
+      } catch (e) { toast(e.message, true); }
+    });
+
+    // Age-Group Version Modal
+    $('age-version-btn').addEventListener('click', () => {
+      $('custom-ver-name').value = '';
+      $('version-modal').classList.add('open');
+    });
+    $('close-version-btn').addEventListener('click', () => $('version-modal').classList.remove('open'));
+    const cloneAsVersion = async (verName, minInt = null) => {
+      try {
+        const payload = collectPayload();
+        payload.version_label = verName;
+        if (minInt !== null) {
+          const minRank = INTENSITY_RANK[minInt] ?? 0;
+          payload.segments = payload.segments.map(s => ({
+            ...s,
+            enabled: (INTENSITY_RANK[s.intensity || 'moderate'] ?? 1) >= minRank,
+          }));
+          if (!payload.segments.some(s => s.enabled) && payload.segments.length) {
+            payload.segments[0].enabled = true;
+          }
+        }
+        const created = await api('/api/filters', { method: 'POST', body: JSON.stringify(payload) });
+        $('version-modal').classList.remove('open');
+        await refreshLibrary(created.id);
+        toast(`Created version "${verName}"`);
+      } catch (e) { toast(e.message, true); }
+    };
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => cloneAsVersion(btn.dataset.ver, btn.dataset.min));
+    });
+    $('create-custom-ver-btn').addEventListener('click', () => {
+      const name = $('custom-ver-name').value.trim();
+      if (!name) { toast('Enter a version name first', true); return; }
+      cloneAsVersion(name, null);
+    });
+
+    $('delete-btn').addEventListener('click', async () => {
+      if (!currentId || !confirm('Delete this saved filter version?')) return;
+      try {
+        await api('/api/filters/' + currentId, { method: 'DELETE' });
+        currentId = null;
+        await refreshLibrary();
+        if (!sheets.length) populateForm(null);
+        toast('Deleted filter sheet');
+      } catch (e) { toast(e.message, true); }
+    });
+
+    // IMDb Lookup
+    const runImdbLookup = async () => {
+      const q = $('f-title').value.trim();
+      if (q.length < 2) { toast('Type at least 2 letters of the title first', true); return; }
+      const dd = $('imdb-dropdown');
+      dd.innerHTML = '<div style="padding:10px 12px;color:var(--muted);font-size:12.5px;">Searching IMDb...</div>';
+      dd.classList.add('open');
+      try {
+        const data = await api('/api/imdb-search?q=' + encodeURIComponent(q));
+        const items = data.results || [];
+        if (!items.length) {
+          dd.innerHTML = '<div style="padding:10px 12px;color:var(--dim);font-size:12.5px;">No IMDb matches found.</div>';
+          return;
+        }
+        dd.innerHTML = items.map(it => `
+          <button type="button" class="imdb-item" data-imdb="${esc(it.imdb)}" data-title="${esc(it.title)}" data-year="${esc(it.year || '')}" data-type="${esc(it.media_type)}">
+            <span><strong>${esc(it.title)}</strong> ${it.year ? `(${esc(it.year)})` : ''}</span>
+            <span class="badge badge-teal">${esc(it.imdb)}</span>
+          </button>`).join('');
+        dd.querySelectorAll('.imdb-item').forEach(btn => {
+          btn.addEventListener('click', () => {
+            $('f-title').value = btn.dataset.title;
+            if (btn.dataset.year) $('f-year').value = btn.dataset.year;
+            $('f-imdb').value = btn.dataset.imdb;
+            $('f-type').value = btn.dataset.type;
+            toggleEpisodeFields();
+            dd.classList.remove('open');
+          });
+        });
+      } catch { dd.classList.remove('open'); }
+    };
+    $('imdb-search-btn').addEventListener('click', runImdbLookup);
+    document.addEventListener('click', e => { if (!e.target.closest('.imdb-wrap')) $('imdb-dropdown').classList.remove('open'); });
+
+    // Paste Modal
+    $('open-paste-btn').addEventListener('click', () => { $('paste-modal').classList.add('open'); $('paste-text').focus(); });
+    $('close-paste-btn').addEventListener('click', () => $('paste-modal').classList.remove('open'));
+    $('run-paste-btn').addEventListener('click', async () => {
+      try {
+        const res = await api('/api/parse-table', {
+          method: 'POST',
+          body: JSON.stringify({ text: $('paste-text').value, two_part_mode: $('paste-mode').value }),
+        });
+        if ($('paste-replace').checked) rows = res.segments;
+        else rows = rows.concat(res.segments);
+        renderRows();
+        $('paste-modal').classList.remove('open');
+        const note = res.interpreted_two_part_as_hm ? ' (2-part times read as HH:MM)' : '';
+        toast(`Imported ${res.segments.length} rows${note}`);
+      } catch (e) { toast(e.message, true); }
+    });
+
+    // MCF Preview Modal
+    $('preview-mcf-btn').addEventListener('click', async () => {
+      if (!currentId) { toast('Save this filter first to preview its .mcf URL', true); return; }
+      try {
+        $('preview-url').textContent = `${window.location.origin}/api/filters/${currentId}.mcf`;
+        $('preview-code').textContent = await api(`/api/filters/${currentId}.mcf`);
+        $('preview-modal').classList.add('open');
+      } catch (e) { toast(e.message, true); }
+    });
+    $('close-preview-btn').addEventListener('click', () => $('preview-modal').classList.remove('open'));
+    $('copy-mcf-btn').addEventListener('click', () => {
+      navigator.clipboard?.writeText($('preview-code').textContent).then(() => toast('Copied .mcf content'));
+    });
+
+    refreshLibrary().catch(e => toast(e.message, true));
+  })();
+  </script>
+</body>
+</html>

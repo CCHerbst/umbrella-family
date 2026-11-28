@@ -136,6 +136,11 @@ def parse_mcf(text):
     if metadata.get('type', 'movie') not in ('movie', 'episode'):
         raise FilterError('Unsupported filter media type')
     metadata['edition'] = metadata.get('release', 'Not supplied')
+    if 'reference_time' in metadata:
+        metadata['reference'] = {
+            'time': timestamp(metadata['reference_time']),
+            'description': str(metadata.get('reference_desc') or 'Reference landmark')[:1000],
+        }
     return document(segments, 'MovieContentFilter import', **metadata)
 
 

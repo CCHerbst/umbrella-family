@@ -355,6 +355,8 @@ def provider_choices(player, clean_state, video_state, audit=False):
         choices.append(('videoskip_online', 'VideoSkip - choose filters for this title'))
     elif video_state != 'missing':
         choices.append(('videoskip_online', 'VideoSkip - availability unknown; search or retry'))
+    if (control.setting('family.custom_server') or '').strip():
+        choices.append(('custom_server', 'Custom Filter Studio - load your saved filters'))
     choices.append(('auto_cc', 'Auto-CC word filter (embedded CC / hash-matched subtitles)'))
     choices.append(('edit_words', 'Edit words and phrases to silence'))
     if not audit:
@@ -458,7 +460,7 @@ def prepare(player, url):
     control.hide()
     choices = provider_choices(player, *cached_provider_states(player), audit=bool(audit))
     preferred = {'1': 'cleanstream', '2': 'videoskip', '3': 'import', '4': 'subtitles',
-                 '5': 'videoskip_online', '6': 'auto_cc'}.get(control.setting('family.preferred'))
+                 '5': 'videoskip_online', '6': 'auto_cc', '7': 'custom_server'}.get(control.setting('family.preferred'))
     if preferred and preferred not in [key for key, _ in choices]:
         raise FilterError('The preferred provider is unavailable for this title. Choose Ask, VideoSkip or Import in Family Filters settings.')
     stream_info = None
@@ -520,6 +522,9 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
     elif provider == 'videoskip_online':
         from resources.lib.modules.family_filter_videoskip import browse
         data = browse(player)
+    elif provider == 'custom_server':
+        from resources.lib.modules.family_filter_custom import browse_custom
+        data = browse_custom(control.setting('family.custom_server'), player, control)
     elif provider == 'subtitles':
         data = load_subtitles(player, url, stream_info=stream_info)
     elif provider == 'auto_cc':

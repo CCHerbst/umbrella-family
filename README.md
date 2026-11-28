@@ -169,6 +169,14 @@ Validation uses synthetic provider responses and mocked Kodi UI. A real account/
 key integration test, provider quota/error behavior, and FireStick remote/device
 validation are still required before publishing this feature. Beta 10 stays unchanged.
 
+### Custom Filter Studio web app & Kodi provider (beta 23)
+
+Build, paste, save, and manage your own skip/mute filters in standard **MovieContentFilter 1.1.0 (`.mcf`)** format (with `.edl` and `.skp` downloads) using the included zero-dependency Railway web app in `filter-studio/`:
+
+- **Age-group versions:** save multiple versions of the same movie or episode (e.g., *Kids (8+)*, *Tweens (11+)*, *Teens (13+)*) and choose which version to apply right from Kodi's pre-playback menu.
+- **Rich Category & 5-level Intensity:** tag every cue with Situation, Reason for concern, Category (`nudity`, `sex`, `violence`, `abuse`, `language`, `drugs`, `fear`, `suicide`, `other`), Intensity (`low`, `moderate`, `high`, `very high`, `severe`), and Action (`Skip` or `Mute`), or paste a Markdown/Excel table directly into the builder.
+- **Connect Kodi:** deploy `filter-studio/` to Railway (with a persistent Volume at `/data`), copy your Railway URL into **Settings → Playback → Family Filters (beta) → Custom Filter Studio server URL**, and select **Custom Filter Studio - load your saved filters** (option `7` in Preferred filter source). All existing timing, offset, padding, subtitle alignment, and Parent Audit tools apply automatically.
+
 ### Zero-account public Auto-CC captions (beta 22)
 
 **Auto-CC word filter** now works out of the box on **any movie or TV episode (MKV or MP4)** with **zero API key, zero login, and no file picker** on both macOS and Fire TV Stick. After checking embedded MP4/MKV CC (and any configured personal OpenSubtitles credentials), it searches the public OpenSubtitles v3 catalog by IMDb ID (plus exact season/episode for shows and optional binary `moviehash` + size — never sending stream URLs or filenames), ranks matching-language captions locally by `[HASH MATCH]`, detected stream FPS, and filename similarity, downloads the clean SRT over allowlisted HTTPS (`dl.opensubtitles.org`, 2 MiB cap), and attaches the sanitized CC track (`Blank matched captions` or `Mask blocked words with ****`).

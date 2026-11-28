@@ -113,11 +113,11 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: added zero-account Public Auto-CC caption lookup (no API key, no login, no file picker) '
-        'for movies and exact TV episodes with binary hash & FPS ranking, so Auto-CC word silencing and '
-        '****-masked / blanked closed captions work out of the box on both Mac and Fire TV Stick even on '
-        'MKV streams without CleanStream/VideoSkip entries. Retains return-to-Filters-menu error handling, '
-        'embedded MP4/MKV CC extraction, Tier 3 audio alignment, Tier 1/2 stream probing & dialogue warping, '
+        'Beta %s: added Custom Filter Studio server provider (family.custom_server) — create, paste, save, '
+        'and manage your own skip/mute filter files with age-group versions, rich categories, and 5-level '
+        'intensity in standard MovieContentFilter 1.1.0 (.mcf) format on your own Railway web app and pull '
+        'them directly into Umbrella Family with full timing, alignment, and Parent Audit support. Retains '
+        'zero-account Auto-CC word silencing, return-to-Filters-menu error handling, Tier 1-3 alignment, '
         'one-time unfiltered startup, and Estuary Family 4.0.2 Inter typography.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (

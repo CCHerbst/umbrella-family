@@ -1,0 +1,242 @@
+"""End-to-end tests for Filter Studio (Railway web app) and Kodi Custom Filter Studio provider."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'omega/plugin.video.umbrella'))
+sys.path.insert(0, str(ROOT / 'filter-studio'))
+
+import app as studio_app
+import formats as studio_formats
+from resources.lib.modules import family_filters as f
+from resources.lib.modules import family_filter_custom as custom
+from resources.lib.modules import settings_backup as backup
+import test_family_filters as integration
+
+TITANIC_MARKDOWN = """
+| Time frame | Situation | Reason for concern |
+|---|---|---|
+| 00:09:45–00:11:30 | Recovery of Rose’s portrait | Nude drawing. |
+| 00:38–00:45 | Jack intervenes when Rose considers jumping overboard | Suicide theme, fear and danger. |
+| 00:48–00:53 | Rose examines Jack’s sketchbook | Nude drawings and discussion of his models. Approximate window. |
+| 01:05–01:10 | Third-class party | Drinking, smoking and rowdy behavior. Lower concern. |
+| 01:10–01:13 | Cal angrily confronts Rose | Intimidation and controlling behavior. |
+| **01:24–01:29** | Jack draws Rose | Visible nudity in a romantic context. I'd skip this. |
+| **01:33–01:37** | Jack and Rose in the car | Implied sexual intercourse. I'd skip this. |
+| 01:38–01:49 | Iceberg collision and flooding | Mounting peril and frightening scenes. |
+| 01:49–02:08 | Evacuation, Cal strikes Rose, Jack is trapped | Physical abuse, distress, drowning danger and profanity. |
+| 02:20–02:26 | Cal pursues the couple | Gunfire and near-drowning. |
+| **02:26–02:29** | Officer confronts panicked passengers | Shootings and suicide. I'd skip this. |
+| 02:30–02:45 | Final sinking | Families facing death, terrified crowds, people falling and drowning. Very intense. |
+| 02:45–03:01 | Aftermath in freezing water | Numerous deceased passengers, including a child, and Jack’s death. Emotionally distressing. |
+"""
+
+
+def _local_req(method, url, headers=None, timeout=None, stream=True, allow_redirects=False):
+    req = Request(url, headers=headers or {}, method=method)
+    try:
+        with urlopen(req, timeout=5) as resp:
+            body = resp.read()
+            return Mock(status_code=resp.status, headers=dict(resp.headers),
+                        iter_content=Mock(return_value=[body]), close=Mock())
+    except HTTPError as err:
+        body = err.read()
+        code = err.code
+        err.close()
+        return Mock(status_code=code, headers={}, iter_content=Mock(return_value=[body]), close=Mock())
+
+
+class FilterStudioFormatTests(unittest.TestCase):
+    def test_titanic_markdown_table_parses_all_13_cues_with_hm_detection_and_roundtrips_kodi(self):
+        parsed = studio_formats.parse_pasted_table(TITANIC_MARKDOWN, two_part_mode='auto')
+        self.assertTrue(parsed['interpreted_two_part_as_hm'])
+        segs = parsed['segments']
+        self.assertEqual(len(segs), 13)
+        # First row: 00:09:45 -> 00:11:30
+        self.assertEqual((segs[0]['start'], segs[0]['end']), (9 * 60 + 45, 11 * 60 + 30))
+        # Row 6 (**01:24–01:29** Jack draws Rose): 84m -> 89m, nudity, severe
+        self.assertEqual((segs[5]['start'], segs[5]['end']), (84 * 60, 89 * 60))
+        self.assertIn('nudity', segs[5]['categories'])
+        self.assertEqual(segs[5]['intensity'], 'severe')
+        # Row 9 (Evacuation, Cal strikes Rose): multi-category (abuse + fear + language!)
+        self.assertTrue({'abuse', 'fear', 'language'}.issubset(set(segs[8]['categories'])))
+        # Last row (02:45–03:01): 165m -> 181m
+        self.assertEqual((segs[12]['start'], segs[12]['end']), (165 * 60, 181 * 60))
+
+        # Round-trip through Kodi's real MCF, EDL, and SKP parsers!
+        sheet = dict(studio_formats.TITANIC_STARTER, segments=segs,
+                     reference_time=138.0, reference_desc='Title card fades in')
+        mcf = studio_formats.export_mcf(sheet)
+        kodi_mcf = f.parse_mcf(mcf)
+        # Multi-category cues emit one MCF line per mapped category (>= 13 total rules)
+        self.assertGreater(len(kodi_mcf['segments']), 13)
+        self.assertEqual(kodi_mcf['metadata']['imdb'], 'tt0120338')
+        self.assertEqual(kodi_mcf['metadata']['reference']['time'], 138.0)
+        self.assertIn('Kids (8+)', kodi_mcf['metadata']['edition'])
+
+        edl = studio_formats.export_edl(sheet)
+        self.assertEqual(len(f.parse_edl(edl)['segments']), 13)
+
+        skp = studio_formats.export_skp(sheet)
+        self.assertEqual(len(f.parse_skp(skp)['segments']), 13)
+
+    def test_five_column_markdown_table_preserves_multi_categories_and_5_level_intensity(self):
+        table = (
+            '| Time frame | Situation | Reason | Category | Intensity | Action |\n'
+            '|---|---|---|---|---|---|\n'
+            '| 00:05:00-00:06:00 | Evacuation chaos | Abuse, peril and swearing | abuse, fear, language | very high | skip |\n'
+            '| 00:10:00-00:10:15 | Swearing | Profane outburst | language | moderate | mute |\n'
+        )
+        res = studio_formats.parse_pasted_table(table)
+        self.assertEqual(len(res['segments']), 2)
+        self.assertEqual(res['segments'][0]['categories'], ['abuse', 'fear', 'language'])
+        self.assertEqual(res['segments'][0]['intensity'], 'very_high')
+        self.assertEqual(res['segments'][0]['action'], 'skip')
+        self.assertEqual(res['segments'][1]['categories'], ['language'])
+        self.assertEqual(res['segments'][1]['intensity'], 'moderate')
+        self.assertEqual(res['segments'][1]['action'], 'mute')
+
+        # Multi-category cue emits all 3 MCF category lines (emotionalViolence->violence, fear, language)
+        mcf = studio_formats.export_mcf({'title': 'Test', 'imdb': 'tt1234567', 'media_type': 'movie',
+                                         'version_label': 'Kids', 'segments': res['segments']})
+        parsed = f.parse_mcf(mcf)
+        first_cue_cats = {s['category'] for s in parsed['segments'] if s['start'] == 300.0}
+        self.assertEqual(first_cue_cats, {'violence', 'fear', 'language'})
+        self.assertIn('[Abuse, Fear, Language / Very High]', parsed['segments'][0]['label'])
+        # Enabling ONLY 'fear' in Kodi still skips the 00:05:00-00:06:00 multi-category scene!
+        tl = f.compile_timeline(parsed, {'fear': 1, 'violence': 0, 'language': 0, 'nudity': 0, 'sex': 0, 'drugs': 0, 'other': 0}, padding=0, mute=True)
+        self.assertEqual(tl['skip'], [(300.0, 360.0)])
+        self.assertEqual(tl['mute'], [])
+
+
+class FilterStudioLiveEndToEndTests(unittest.TestCase):
+    def setUp(self):
+        integration.KodiIntegration.setUp(self)
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        db_path = Path(self.tmpdir.name) / 'studio.db'
+        self.server, self.store = studio_app.create_server('127.0.0.1', 0, db_path=db_path, seed_starter=True)
+        self.port = self.server.server_address[1]
+        self.base = 'http://127.0.0.1:%d' % self.port
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.server_close)
+
+    def _json(self, method, path, body=None):
+        data = json.dumps(body).encode('utf-8') if body is not None else None
+        req = Request(self.base + path, data=data, headers={'Content-Type': 'application/json'}, method=method)
+        with urlopen(req, timeout=5) as resp:
+            return resp.status, json.loads(resp.read().decode('utf-8'))
+
+    def test_health_crud_age_versions_and_parse_table_api(self):
+        code, health = self._json('GET', '/health')
+        self.assertEqual(code, 200)
+        self.assertTrue(health['ok'])
+        # Seeded with 2 Titanic age-group starter versions (Kids 8+ and Teens 13+)
+        self.assertEqual(health['count'], 2)
+
+        code, listing = self._json('GET', '/api/filters?imdb=tt0120338&type=movie')
+        self.assertEqual(code, 200)
+        self.assertEqual(len(listing['filters']), 2)
+        versions = {item['version_label'] for item in listing['filters']}
+        self.assertEqual(versions, {'Kids (8+)', 'Teens (13+)'})
+
+        # Parse table endpoint
+        code, parsed = self._json('POST', '/api/parse-table', {'text': TITANIC_MARKDOWN, 'two_part_mode': 'auto'})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(parsed['segments']), 13)
+
+        # Create, update, and delete a TV episode filter
+        ep_payload = {
+            'title': 'The Office',
+            'year': 2005,
+            'imdb': 'tt0386676',
+            'media_type': 'episode',
+            'season': 1,
+            'episode': 1,
+            'version_label': 'Kids (8+)',
+            'edition': 'Netflix / Blu-ray',
+            'author': 'Parent',
+            'notes': 'Episode pilot filter',
+            'segments': [
+                {'start': '00:01:00', 'end': '00:01:15', 'situation': 'Joke', 'reason': 'Crude humor',
+                 'category': 'language', 'intensity': 'moderate', 'action': 'mute', 'enabled': True},
+            ],
+        }
+        code, created = self._json('POST', '/api/filters', ep_payload)
+        self.assertEqual(code, 201)
+        ep_id = created['id']
+
+        ep_payload['version_label'] = 'Tweens (11+)'
+        code, updated = self._json('PUT', '/api/filters/' + ep_id, ep_payload)
+        self.assertEqual(code, 200)
+        self.assertEqual(updated['version_label'], 'Tweens (11+)')
+
+        # Verify Kodi can fetch and identity-check the TV episode MCF directly!
+        data = custom.fetch_custom_mcf(self.base, ep_id, 'episode', 'tt0386676', season=1, episode=1, request=_local_req)
+        self.assertEqual(data['source'], 'Custom Filter Studio')
+        self.assertEqual(data['segments'][0]['action'], 'mute')
+        self.assertEqual(data['metadata']['showimdb'], 'tt0386676')
+
+        # Wrong episode fails closed!
+        with self.assertRaisesRegex(f.FilterError, 'different season or episode'):
+            custom.fetch_custom_mcf(self.base, ep_id, 'episode', 'tt0386676', season=1, episode=2, request=_local_req)
+
+        code, deleted = self._json('DELETE', '/api/filters/' + ep_id)
+        self.assertEqual(code, 200)
+        self.assertTrue(deleted['deleted'])
+
+    def test_kodi_prepare_pulls_age_group_version_from_live_filter_studio(self):
+        self.player.imdb = 'tt0120338'
+        self.player.name = 'Titanic (1997)'
+        self.values.update({
+            'family.enabled': 'true',
+            'family.preferred': '7',  # Custom Filter Studio
+            'family.custom_server': self.base,
+            'family.padding': '0',
+            'family.nudity': '1',
+            'family.sex': '1',
+            'family.violence': '1',
+            'family.language': '1',
+            'family.drugs': '1',
+            'family.fear': '1',
+            'family.other': '1',
+        })
+        # Two Titanic versions exist -> Kodi shows version chooser; pick index 0 (Kids 8+, 13 skips)
+        self.control.dialog.select.return_value = 0
+        self.control.dialog.yesnocustom.return_value = 1
+        real_browse = custom.browse_custom
+        with unittest.mock.patch('resources.lib.modules.family_filter_custom.browse_custom',
+                                 side_effect=lambda url, p, c: real_browse(url, p, c, request=_local_req)):
+            session = self.kodi.prepare(self.player, 'https://cdn.example/Titanic.1997.mkv')
+        self.assertIsNotNone(session)
+        # Verify version labels appeared in Kodi's selector
+        labels = self.control.dialog.select.call_args.args[1]
+        self.assertTrue(any('Kids (8+)' in lbl for lbl in labels))
+        self.assertTrue(any('Teens (13+)' in lbl for lbl in labels))
+        self.assertGreaterEqual(len(session.timeline['skip']), 5)
+        review_text = self.control.dialog.textviewer.call_args.args[1]
+        self.assertIn('Custom Filter Studio', review_text)
+
+    def test_custom_server_setting_in_backup_and_url_validation(self):
+        self.assertIn('family.custom_server', backup.ALLOWED_SETTINGS)
+        root = ET.parse(ROOT / 'omega/plugin.video.umbrella/resources/settings.xml').getroot()
+        self.assertIsNotNone(root.find('.//setting[@id="family.custom_server"]'))
+        with self.assertRaises(f.FilterError):
+            custom.normalize_server_url('ftp://example.com')
+        with self.assertRaises(f.FilterError):
+            custom.normalize_server_url('https://user:pass@example.com')
+        self.assertEqual(custom.normalize_server_url('https://studio.up.railway.app/'), 'https://studio.up.railway.app')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -6660,3 +6660,15 @@ msgstr ""
 msgctxt "#40976"
 msgid "Mask blocked words with **** (keep CC readable)"
 msgstr ""
+
+msgctxt "#40977"
+msgid "Custom Filter Studio server"
+msgstr ""
+
+msgctxt "#40978"
+msgid "Custom Filter Studio server URL"
+msgstr ""
+
+msgctxt "#40979"
+msgid "Optional URL of your own Filter Studio web app (for example https://your-app.up.railway.app) to pull your saved custom MCF skip/mute filter files directly into Umbrella Family."
+msgstr ""
