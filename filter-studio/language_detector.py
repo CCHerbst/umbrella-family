@@ -532,33 +532,59 @@ _SUBTITLE_AD_RE = re.compile(
 )
 
 
-def build_dialogue_scene_map(cues, max_samples=110):
-    """Build a compact, time-coded dialogue outline from SRT cues so the LLM can
-    anchor visual/thematic scenes to the real clock without exceeding context budgets.
+def build_dialogue_scene_map(cues, max_samples=None, max_chars=52000, bucket_seconds=30):
+    """Build a dense, chronological time-coded dialogue digest from SRT cues so the LLM
+    can anchor visual/thematic scenes to exact integer second windows on the real clock.
+
+    Groups cues into ~30s blocks formatted as:
+        [01:24:10 (5050s) - 01:24:38 (5078s)] Line 1 | Line 2 | ...
+    Including integer seconds avoids HH:MM:SS arithmetic errors during extraction.
     """
     clean_cues = [c for c in (cues or []) if not _SUBTITLE_AD_RE.search(c.get('text', ''))]
     if not clean_cues:
         return ''
-    total = len(clean_cues)
-    step = max(1, total // max_samples)
+
+    buckets = []
+    cur = None
+    for c in clean_cues:
+        s = int(round(float(c['startSeconds'])))
+        e = max(s + 1, int(round(float(c['endSeconds']))))
+        txt = sanitize_clinical_text(c.get('text', ''), 120)
+        if not txt:
+            continue
+        if cur is None or (s - cur['start']) >= bucket_seconds:
+            cur = {'start': s, 'end': e, 'texts': [txt]}
+            buckets.append(cur)
+        else:
+            cur['end'] = max(cur['end'], e)
+            cur['texts'].append(txt)
+
+    if not buckets:
+        return ''
+
+    def _fmt_hms(sec):
+        h, rem = divmod(max(0, int(sec)), 3600)
+        m, s = divmod(rem, 60)
+        return '%02d:%02d:%02d' % (h, m, s)
+
+    # Budget per bucket so every single time window across a 3+ hour film stays represented
+    per_bucket_chars = max(90, int((max_chars - len(buckets) * 40) / max(1, len(buckets))))
     lines = []
-    for idx in range(0, total, step):
-        c = clean_cues[idx]
-        s = int(c['startSeconds'])
-        h, rem = divmod(s, 3600)
-        m, sec = divmod(rem, 60)
-        snippet = sanitize_clinical_text(c['text'], 90)
-        lines.append('[%02d:%02d:%02d] %s' % (h, m, sec, snippet))
-        if len(lines) >= max_samples:
-            break
-    # Always include the last cue so total timeline clock is visible
-    last = clean_cues[-1]
-    ls = int(last['startSeconds'])
-    h, rem = divmod(ls, 3600)
-    m, sec = divmod(rem, 60)
-    tail = '[%02d:%02d:%02d] %s' % (h, m, sec, sanitize_clinical_text(last['text'], 90))
-    if not lines or lines[-1] != tail:
-        lines.append(tail)
+    for b in buckets:
+        joined = ' / '.join(b['texts'])
+        if len(joined) > per_bucket_chars:
+            joined = joined[:per_bucket_chars - 1].rstrip() + '…'
+        lines.append('[%s (%ds) - %s (%ds)] %s' % (
+            _fmt_hms(b['start']), b['start'], _fmt_hms(b['end']), b['end'], joined
+        ))
+
+    if max_samples is not None and max_samples > 0 and len(lines) > max_samples:
+        step = max(1, len(lines) // max_samples)
+        sampled = lines[::step][:max_samples]
+        if sampled[-1] != lines[-1]:
+            sampled[-1] = lines[-1]
+        lines = sampled
+
     return '\n'.join(lines)
 
 

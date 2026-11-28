@@ -2759,7 +2759,7 @@
           `<strong>${esc(activeCfg.name)}</strong>: <strong>${activeCfg.enabledCount ?? 0}</strong> enabled row(s) ` +
           `(${activeCfg.verifiedEnabledCount ?? 0} verified, ${activeCfg.approxEnabledCount ?? 0} approximate` +
           `${activeCfg.untimedEnabledCount ? `, ${activeCfg.untimedEnabledCount} untimed omitted` : ''}).`;
-        $('pub-inc-approx').checked = (activeCfg.verifiedEnabledCount === 0 && (activeCfg.approxEnabledCount || 0) > 0);
+        $('pub-inc-approx').checked = ((activeCfg.approxEnabledCount || 0) > 0);
         $('pub-submit').textContent = 'Save';
       } else {
         $('pub-modal-title').textContent = 'Save Filter (.mcf)';
@@ -2768,6 +2768,8 @@
         $('pub-rules-wrap').classList.remove('hidden');
         $('pub-config-summary').classList.add('hidden');
         $('pub-flag-rel').checked = $('gd-flag-rel').checked;
+        const hasApprox = (currentGuide.rows || []).some(r => r.enabled !== false && r.timingStatus === 'approximate');
+        $('pub-inc-approx').checked = hasApprox;
         $('pub-submit').textContent = 'Save';
       }
       $('publish-modal').classList.add('open');

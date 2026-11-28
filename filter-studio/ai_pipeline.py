@@ -179,7 +179,7 @@ class OpenRouterProvider:
         headers = {
             'Authorization': 'Bearer ' + self.api_key,
             'Content-Type': 'application/json',
-            'HTTP-Referer': 'https://filter-studio-production.up.railway.app',
+            'HTTP-Referer': 'https://cleancut.up.railway.app',
             'X-Title': 'CleanCut Studio',
             'User-Agent': 'UmbrellaFamilyFilterStudio/2.0',
         }
@@ -302,13 +302,18 @@ class OpenRouterProvider:
                 ep_part += ' "%s"' % media['episodeTitle']
         edition_part = (' (%s)' % media['edition']) if media.get('edition') else ''
         query = (
-            'Search published parental content guides and official advisories (IMDb Parents Guide, Common Sense Media, '
-            'Kids-In-Mind, DoesTheDogDie, BBFC, MPAA) specifically for %s "%s" (%s)%s%s (IMDb: %s). '
-            'List specific scenes and concerns across nudity, sexual content, violence, peril, death, suicide/self-harm, '
-            'disturbing imagery, substance use, abuse, and profanity/language, including any scene timestamps ONLY if a '
-            'published source explicitly lists them. Do NOT mix in scenes from other episodes or remakes. '
+            'Search published parental content guides and scene-by-scene advisories (Kids-In-Mind, IMDb Parents Guide, '
+            'Common Sense Media, DoesTheDogDie, Parent Previews, BBFC, VidAngel/VideoSkip guides) specifically for %s '
+            '"%s" (%s)%s%s (IMDb: %s).\n'
+            'CRITICAL: Do NOT just give a 1-sentence MPAA rating summary. List EVERY SPECIFIC CONCERNING SCENE '
+            'individually in chronological order — naming the characters, location, what happens visually, and the '
+            'surrounding plot beat or dialogue context so each scene can be matched against a time-aligned transcript. '
+            'Cover Sex & Nudity (every nude/intimate scene separately), Violence & Gore (shootings, fights, injuries), '
+            'Peril & Frightening Scenes, Death & Suicide/Self-Harm, Abuse/Intimidation, Disturbing Imagery, and '
+            'Substance Use (drinking/smoking/drugs). Include explicit timestamps ONLY if a published source lists them. '
+            'Do NOT mix in scenes from other episodes or remakes.\n'
             'Return ONLY a valid JSON object (no markdown fences) with this exact structure: '
-            '{"sources":[{"title":"...","url":"https://...","sourceClass":"published_timestamped_guide|official_advisory_or_review","editionMatch":"probable|unknown","text":"detailed factual summary of cited scenes and concerns"}]}'
+            '{"sources":[{"title":"...","url":"https://...","sourceClass":"published_timestamped_guide|official_advisory_or_review","editionMatch":"probable|unknown","text":"detailed scene-by-scene factual breakdown of every specific concerning scene cited by this source"}]}'
             % (media.get('type', 'movie'), media.get('title', ''), media.get('releaseYear') or 'year unknown',
                edition_part, ep_part, media.get('imdb') or 'unknown')
         )
@@ -316,9 +321,10 @@ class OpenRouterProvider:
             {
                 'role': 'system',
                 'content': (
-                    'You are a factual research retrieval assistant. Gather published parental advisory facts '
-                    'with real source URLs. Never invent URLs or timestamps that are not present in retrieved sources. '
-                    'Output valid JSON only.'
+                    'You are a thorough parental guide researcher. Retrieve specific scene-by-scene details from '
+                    'published parental advisories (Kids-In-Mind, IMDb Parents Guide, Common Sense Media, Parent Previews, '
+                    'DoesTheDogDie) with real source URLs. Name concrete individual scenes rather than vague rating summaries. '
+                    'Never invent URLs or timestamps not present in retrieved sources. Output valid JSON only.'
                 ),
             },
             {'role': 'user', 'content': query},
@@ -336,7 +342,7 @@ class OpenRouterProvider:
         for smodel in search_models:
             try:
                 content, citations = self._chat_completion(
-                    messages, model=smodel, use_response_format=False, timeout=28.0,
+                    messages, model=smodel, use_response_format=False, timeout=38.0,
                 )
                 if content and content.strip():
                     break
@@ -840,7 +846,8 @@ def generate_content_guide(
         evidence_payload = []
         for s in sources:
             if s['sourceClass'] == 'time_aligned_captions':
-                # Supply compact dialogue scene map instead of raw 50KB SRT to keep token usage lean
+                # Supply dense 30s time-coded dialogue transcript with explicit integer seconds so the
+                # LLM can accurately anchor visual/thematic scenes to real startSeconds/endSeconds windows.
                 evidence_payload.append({
                     'id': s['id'],
                     'sourceClass': s['sourceClass'],
@@ -849,8 +856,11 @@ def generate_content_guide(
                     'supports': s['supports'],
                     'timecodesPresent': True,
                     'excerpt': (
-                        'Time-aligned dialogue timeline anchors (use ONLY to approximate when scenes described '
-                        'in other sources occur; do NOT treat dialogue alone as verified visual boundaries):\n'
+                        'Full chronological time-aligned dialogue transcript (format: [HH:MM:SS (startSeconds) - HH:MM:SS (endSeconds)] dialogue). '
+                        'Actively match each visual/thematic scene from the parental guide sources to its dialogue window in this transcript '
+                        'to produce timingStatus="approximate" with exact startSeconds/endSeconds copied from these timestamps '
+                        '(and cite BOTH the parental guide source ID and this subtitle source ID in evidenceIds). '
+                        'Do NOT mark dialogue-anchored visual boundaries as "verified":\n'
                         + dialogue_map
                     ),
                 })
@@ -863,15 +873,20 @@ def generate_content_guide(
                     'editionMatch': s['editionMatch'],
                     'supports': s['supports'],
                     'timecodesPresent': s['timecodesPresent'],
-                    'excerpt': evidence_texts.get(s['id'], s['summary'])[:5000],
+                    'excerpt': evidence_texts.get(s['id'], s['summary'])[:8000],
                 })
 
         user_payload = {
             'media': media,
             'audienceAge': int(request.get('audienceAge') or 13),
             'note': (
-                'Extract visual and thematic parental content events grounded strictly in the supplied sources. '
-                'Individual dialogue profanity/language occurrences are already handled by the dedicated language scanner; '
+                'Extract specific, distinct visual and thematic parental content scenes grounded in the supplied sources '
+                '(break general category advisories into individual scenes wherever the sources + transcript identify them). '
+                'For EVERY visual/thematic scene that corresponds to identifiable dialogue in the time_aligned_captions transcript, '
+                'locate its start and end window in the transcript, copy startSeconds and endSeconds from the matching transcript timestamps, '
+                'set timingStatus="approximate" with timingUncertaintySeconds (typically 20-45), and include BOTH the advisory source ID '
+                'and the subtitle source ID in evidenceIds. Only leave timingStatus="unknown" if the scene truly has no recognizable anchor '
+                'in the transcript. Individual dialogue profanity/language occurrences are already handled by the dedicated language scanner; '
                 'only include language events here if a non-subtitle advisory highlights something absent from subtitles.'
             ),
             'sources': evidence_payload,
@@ -990,6 +1005,10 @@ def generate_content_guide(
                         'id': r['id'], 'timeFrame': r['timeFrame'], 'timingStatus': r['timingStatus'],
                         'situation': r['situation'], 'categories': r['categories'], 'intensity': r['intensity'],
                         'reason': r['reason'], 'evidenceIds': r['evidenceIds'],
+                        'sceneDialogue': [
+                            '%s %s' % (ln.get('time', ''), ln.get('textMasked', ''))
+                            for ln in (r.get('excerptLines') or [])[:4]
+                        ],
                     } for r in reconciled_rows[:60]],
                 }
                 rev_out, _ = llm.chat_json(REVIEW_SYSTEM_PROMPT, rev_payload, model=llm.review_model, max_retries=1)
