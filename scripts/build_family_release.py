@@ -113,10 +113,10 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: CleanCut CC word masking (replaces muted words with ******* in captions while keeping CC visible); '
-        'CleanCut versions honor all enabled scenes/mutes without global Kodi sliders dropping scenes; '
-        'strict binary file-hash and release-group auto-alignment with probed-FPS sanity guard so mislabeled PAL '
-        'subtitles can never warp 23.976fps Blu-ray streams; eliminated 50ms mute RPC thrashing and added clear logs.' % beta)
+        'Beta %s: Automatic English (or configured language) audio & subtitle track selection at playback start '
+        '(skipping commentary/forced tracks while keeping CleanCut ******* masked CC active); '
+        'CleanCut CC word masking, strict file-hash/release auto-alignment with probed-FPS sanity guard, '
+        'and full CleanCut category enforcement.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

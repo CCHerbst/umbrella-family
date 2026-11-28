@@ -1202,6 +1202,139 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
             continue
 
 
+_LANG_ALIASES = {
+    'en': ('en', 'eng', 'english'),
+    'es': ('es', 'spa', 'esp', 'spanish'),
+    'fr': ('fr', 'fra', 'fre', 'french'),
+    'de': ('de', 'deu', 'ger', 'german'),
+    'it': ('it', 'ita', 'italian'),
+    'pt': ('pt', 'por', 'portuguese'),
+    'nl': ('nl', 'nld', 'dut', 'dutch'),
+    'pl': ('pl', 'pol', 'polish'),
+    'ru': ('ru', 'rus', 'russian'),
+    'ja': ('ja', 'jpn', 'japanese'),
+    'ko': ('ko', 'kor', 'korean'),
+    'zh': ('zh', 'zho', 'chi', 'chinese'),
+}
+_COMMENTARY_TRACK_RE = re.compile(r'(?i)\b(?:commentary|director|descriptive|narration|audio\s*desc|visual\s*desc|ad)\b')
+_FORCED_TRACK_RE = re.compile(r'(?i)\b(?:forced|signs|songs)\b')
+
+
+def _preferred_lang_set(language=None):
+    raw = str(language or control.setting('family.subtitle_language') or 'en').strip().lower()
+    base = raw.split('-', 1)[0].split('_', 1)[0] or 'en'
+    return base, set(_LANG_ALIASES.get(base, (base,)))
+
+
+def _track_matches_lang(track, wanted):
+    if not isinstance(track, dict):
+        return False
+    lang = str(track.get('language') or '').strip().lower()
+    if lang:
+        base = lang.split('-', 1)[0].split('_', 1)[0]
+        if lang in wanted or base in wanted:
+            return True
+    name = str(track.get('name') or '').strip().lower()
+    if name:
+        tokens = set(re.findall(r'[a-z]{2,}', name))
+        if tokens & wanted:
+            return True
+    return False
+
+
+def ensure_preferred_tracks(player, language=None, has_sanitized_cc=False):
+    """Automatically ensure the preferred language (default English) audio and subtitle tracks are active.
+
+    Skips commentary/descriptive tracks when main audio is available, and never replaces an
+    attached sanitized CleanCut/Auto-CC subtitle track with an uncensored embedded track.
+    """
+    base_lang, wanted = _preferred_lang_set(language)
+    if has_sanitized_cc:
+        try:
+            player.showSubtitles(True)
+        except Exception:
+            pass
+    try:
+        active_resp = loads(xbmc.executeJSONRPC(dumps({
+            'jsonrpc': '2.0', 'id': 1, 'method': 'Player.GetActivePlayers',
+        })))
+        players = active_resp.get('result') or []
+        video_player = next((p for p in players if p.get('type') == 'video'), players[0] if players else None)
+        playerid = int(video_player['playerid']) if isinstance(video_player, dict) and 'playerid' in video_player else 1
+        props_resp = loads(xbmc.executeJSONRPC(dumps({
+            'jsonrpc': '2.0', 'id': 2, 'method': 'Player.GetProperties',
+            'params': {
+                'playerid': playerid,
+                'properties': ['audiostreams', 'currentaudiostream', 'subtitles', 'currentsubtitle', 'subtitleenabled'],
+            },
+        })))
+        props = props_resp.get('result') if isinstance(props_resp, dict) else None
+        if not isinstance(props, dict):
+            return
+    except Exception:
+        return
+
+    # 1. Select preferred language main audio track (default: English)
+    try:
+        audiostreams = props.get('audiostreams') or []
+        cur_audio = props.get('currentaudiostream') or {}
+        cur_ok = (_track_matches_lang(cur_audio, wanted)
+                  and not _COMMENTARY_TRACK_RE.search(str(cur_audio.get('name') or '')))
+        if not cur_ok and audiostreams:
+            candidates = [a for a in audiostreams if _track_matches_lang(a, wanted)]
+            if candidates:
+                candidates.sort(key=lambda a: (
+                    1 if _COMMENTARY_TRACK_RE.search(str(a.get('name') or '')) else 0,
+                    0 if a.get('isoriginal') else 1,
+                    0 if a.get('isdefault') else 1,
+                    int(a.get('index', 999)),
+                ))
+                best = candidates[0]
+                best_idx = int(best.get('index', 0))
+                if cur_audio.get('index') != best_idx:
+                    player.setAudioStream(best_idx)
+                    _family_log('Auto-selected %s audio track #%d (%s)' % (
+                        base_lang, best_idx, str(best.get('name') or best.get('language') or '')))
+    except Exception:
+        pass
+
+    # 2. Select preferred language subtitles (or keep sanitized external CC enabled)
+    if has_sanitized_cc:
+        return
+    try:
+        subtitles = props.get('subtitles') or []
+        cur_sub = props.get('currentsubtitle') or {}
+        cur_sub_ok = (
+            _track_matches_lang(cur_sub, wanted)
+            and not bool(cur_sub.get('isforced'))
+            and not _FORCED_TRACK_RE.search(str(cur_sub.get('name') or ''))
+            and not _COMMENTARY_TRACK_RE.search(str(cur_sub.get('name') or ''))
+        )
+        if cur_sub_ok:
+            if not props.get('subtitleenabled'):
+                player.showSubtitles(True)
+                _family_log('Auto-enabled %s subtitle track #%d (%s)' % (
+                    base_lang, int(cur_sub.get('index', 0)), str(cur_sub.get('name') or cur_sub.get('language') or '')))
+        elif subtitles:
+            sub_cands = [s for s in subtitles if _track_matches_lang(s, wanted)]
+            if sub_cands:
+                sub_cands.sort(key=lambda s: (
+                    1 if _COMMENTARY_TRACK_RE.search(str(s.get('name') or '')) else 0,
+                    1 if (bool(s.get('isforced')) or _FORCED_TRACK_RE.search(str(s.get('name') or ''))) else 0,
+                    0 if s.get('isdefault') else 1,
+                    int(s.get('index', 999)),
+                ))
+                best_sub = sub_cands[0]
+                best_sub_idx = int(best_sub.get('index', 0))
+                if cur_sub.get('index') != best_sub_idx:
+                    player.setSubtitleStream(best_sub_idx)
+                player.showSubtitles(True)
+                _family_log('Auto-selected %s subtitle track #%d (%s)' % (
+                    base_lang, best_sub_idx, str(best_sub.get('name') or best_sub.get('language') or '')))
+    except Exception:
+        pass
+
+
 class Backend:
     def __init__(self, player):
         self.player = player
@@ -1261,6 +1394,10 @@ class Session:
             self._cc_path = path
         try:
             self.player.setSubtitles(self._cc_path)
+            try:
+                self.player.showSubtitles(True)
+            except Exception:
+                pass
             self._cc_attached = True
             if isinstance(self.engine, PlaybackFilter):
                 self.engine.hide_subtitles = bool(self.sanitized_cc.get('hide_subtitles', True))
@@ -1299,6 +1436,7 @@ class Session:
                 raise FilterError('Player stream identity changed; filters could not be attached')
             if isinstance(self.engine, PlaybackFilter):
                 self._attach_sanitized_cc()
+            ensure_preferred_tracks(self.player, has_sanitized_cc=self._cc_attached)
             skips = self.timeline.get('skip') or []
             mutes = self.timeline.get('mute') or []
             first_skip = ('%s-%s' % (clock(skips[0][0]), clock(skips[0][1]))) if skips else 'none'

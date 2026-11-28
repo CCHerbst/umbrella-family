@@ -997,6 +997,12 @@ class Player(xbmc.Player):
 				self.stop()
 				control.dialog.ok('Family Filters (beta)', 'Unable to attach filters to this stream. Playback stopped.')
 				return
+		else:
+			try:
+				from resources.lib.modules.family_filter_kodi import ensure_preferred_tracks
+				ensure_preferred_tracks(self)
+			except Exception:
+				pass
 		try: self._playback_path = self.getPlayingFile()
 		except: pass
 		playerWindow.clearProperty('umbrella.playnext.transition')
