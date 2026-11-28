@@ -169,6 +169,10 @@ Validation uses synthetic provider responses and mocked Kodi UI. A real account/
 key integration test, provider quota/error behavior, and FireStick remote/device
 validation are still required before publishing this feature. Beta 10 stays unchanged.
 
+### Dedicated `SETTINGS : Family` section (beta 24)
+
+All `family.*` settings now live in their own top-level **Family** settings category (organized into *Family Filters*, *Filter Sources & Servers*, *Closed Captions & Word Silencing*, *Timing & Alignment*, and *Content Categories*) with a direct **SETTINGS : Family** shortcut at the top of **Tools** (`query=16.0`, preserving all existing saved values and upstream category shortcuts).
+
 ### Custom Filter Studio web app & Kodi provider (beta 23)
 
 Build, paste, save, and manage your own skip/mute filters in standard **MovieContentFilter 1.1.0 (`.mcf`)** format (with `.edl` and `.skp` downloads) using the included zero-dependency Railway web app in `filter-studio/`:

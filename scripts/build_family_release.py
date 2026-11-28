@@ -113,12 +113,11 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: added Custom Filter Studio server provider (family.custom_server) — create, paste, save, '
-        'and manage your own skip/mute filter files with age-group versions, rich categories, and 5-level '
-        'intensity in standard MovieContentFilter 1.1.0 (.mcf) format on your own Railway web app and pull '
-        'them directly into Umbrella Family with full timing, alignment, and Parent Audit support. Retains '
-        'zero-account Auto-CC word silencing, return-to-Filters-menu error handling, Tier 1-3 alignment, '
-        'one-time unfiltered startup, and Estuary Family 4.0.2 Inter typography.' % beta)
+        'Beta %s: promoted all Family Filters settings into a dedicated top-level Family settings category '
+        'with 5 organized sections (Family Filters, Filter Sources & Servers, Closed Captions & Word Silencing, '
+        'Timing & Alignment, Content Categories) plus a direct SETTINGS : Family shortcut at the top of Tools '
+        '(preserving all existing saved values and upstream settings shortcuts). Retains Custom Filter Studio '
+        'integration, zero-account Auto-CC, return-to-Filters-menu error handling, and Tier 1-3 alignment.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

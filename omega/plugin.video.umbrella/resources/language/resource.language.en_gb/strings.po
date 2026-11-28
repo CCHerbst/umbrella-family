@@ -6672,3 +6672,31 @@ msgstr ""
 msgctxt "#40979"
 msgid "Optional URL of your own Filter Studio web app (for example https://your-app.up.railway.app) to pull your saved custom MCF skip/mute filter files directly into Umbrella Family."
 msgstr ""
+
+msgctxt "#40980"
+msgid "Family"
+msgstr ""
+
+msgctxt "#40981"
+msgid "Configure Umbrella Family scene skipping, Auto-CC profanity silencing, Custom Filter Studio server, timing tools, and content thresholds."
+msgstr ""
+
+msgctxt "#40982"
+msgid "[B]SETTINGS[/B] : Family"
+msgstr ""
+
+msgctxt "#40983"
+msgid "Filter Sources & Servers"
+msgstr ""
+
+msgctxt "#40984"
+msgid "Closed Captions & Word Silencing"
+msgstr ""
+
+msgctxt "#40985"
+msgid "Timing & Alignment"
+msgstr ""
+
+msgctxt "#40986"
+msgid "Content Categories"
+msgstr ""

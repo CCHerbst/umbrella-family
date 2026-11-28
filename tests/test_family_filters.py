@@ -1529,6 +1529,7 @@ class Packaging(unittest.TestCase):
                   'family_filter_videoskip', 'family_filter_alignment', 'family_filter_subtitles', 'family_filter_discovery',
                   'family_filter_sync', 'family_filter_audio', 'family_filter_custom', 'player', 'router', 'settings_backup')]
         paths += ['resources/lib/windows/' + name + '.py' for name in ('source_results', 'uncached_results')]
+        paths += ['resources/lib/menus/navigator.py']
         paths += ['resources/skins/Default/1080i/' + name + '.xml' for name in ('source_results', 'uncached_results')]
         paths += ['resources/settings.xml', 'resources/language/resource.language.en_gb/strings.po']
         paths += ['resources/skins/Default/1080i/family_reference.xml', 'resources/skins/Default/1080i/family_audit.xml', 'resources/skins/Default/1080i/family_playback.xml', 'service.py']
@@ -1555,6 +1556,17 @@ class Packaging(unittest.TestCase):
             else:
                 self.assertIn(setting.attrib['id'], backup)
             self.assertIn('msgctxt "#%s"' % setting.attrib['label'], labels)
+        categories = root.findall('./section/category')
+        family_cats = [(idx, cat) for idx, cat in enumerate(categories) if cat.attrib.get('id') == 'family']
+        self.assertEqual(len(family_cats), 1)
+        fam_idx, fam_cat = family_cats[0]
+        self.assertEqual(fam_idx, 16)
+        self.assertEqual(len(fam_cat.findall('.//setting')), len(family))
+        playback_cat = next(cat for cat in categories if cat.attrib.get('id') == 'playback')
+        self.assertFalse(any(s.attrib['id'].startswith('family.') for s in playback_cat.findall('.//setting')))
+        nav_src = (ROOT / 'omega/plugin.video.umbrella/resources/lib/menus/navigator.py').read_text()
+        self.assertIn("tools_openSettings&query=%d.0" % fam_idx, nav_src)
+        self.assertIn('msgctxt "#40982"', labels)
 
     def test_changed_modules_parse_on_python38(self):
         for path in (ROOT / 'omega/plugin.video.umbrella/resources/lib/modules').glob('family*.py'):
