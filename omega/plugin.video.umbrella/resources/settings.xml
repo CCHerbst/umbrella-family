@@ -1435,6 +1435,9 @@
 				<setting id="family.remember_timing" type="boolean" label="40947" help="40948">
 					<level>0</level><default>false</default><control type="toggle"/>
 				</setting>
+				<setting id="family.stream_probe" type="boolean" label="40965" help="40966">
+					<level>0</level><default>true</default><control type="toggle"/>
+				</setting>
 				<setting id="family.capture_test" type="action" label="40949" help="40950">
 					<level>0</level>
 					<data>RunPlugin(plugin://plugin.video.umbrella/?action=familyCaptureTest)</data>

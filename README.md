@@ -169,6 +169,17 @@ Validation uses synthetic provider responses and mocked Kodi UI. A real account/
 key integration test, provider quota/error behavior, and FireStick remote/device
 validation are still required before publishing this feature. Beta 10 stays unchanged.
 
+### Version-agnostic stream probing & cross-edition alignment (beta 18)
+
+Pure-Python alignment tools (no `ffmpeg` or external binaries required — runs identically on Fire TV Stick and macOS before playback starts):
+
+- **HTTP `Range` MKV/MP4 + OpenSubtitles `moviehash` probe** (`family.stream_probe`, enabled by default): reads two bounded 128 KiB byte ranges (head + tail) from the chosen HTTP(S) stream to extract exact duration, video framerate (`23.976` / `24.000` / `25.000` fps), and the 64-bit OpenSubtitles binary hash.
+  - Prioritizes `[HASH MATCH]` subtitles in OpenSubtitles lookup when available.
+  - Saves remembered timing/alignments against the binary media fingerprint so calibrations survive signed debrid URL rotation (never storing URLs or credentials).
+- **Subtitle-to-subtitle piecewise dialogue alignment:** under **Adjust timing → Timing tools**, choose **Align filter across versions using subtitles** to warp any scene filter (CleanStream, VideoSkip, EDL, MCF) from its authored edition to your stream's edition. Handles studio intros, PAL 25 fps / 24 fps drift, commercial/act breaks, and Theatrical ↔ Extended cuts — and explicitly warns in the review dialog about any unreviewed extra footage detected in your stream.
+- **Framerate conversion presets & 2-landmark drift fitting:** apply standard `23.976 ↔ 25.000` (PAL) or `23.976 ↔ 24.000` affine scaling directly in **Timing tools**, with detected stream FPS displayed as a hint.
+- **Letterbox-aware & wider (±60s) visual auto-align:** VideoSkip landmark matching crops dark letterbox/pillarbox bars before comparison and automatically falls back from ±10s to a coarse-to-fine ±60s search.
+
 ### One-time unfiltered startup & cleaner Inter typography (beta 17)
 
 - **Play without filters (this playback only):** when starting a movie or episode with Family Filters enabled (with preferred provider set to **Ask**), adults can choose **Play without filters (this playback only - UNFILTERED)** and confirm to skip filtering for that single playback without turning off Family Filters globally. Cancelling the menu still aborts playback, and the option is omitted when **Parent Audit** was explicitly armed.

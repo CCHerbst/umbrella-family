@@ -1,0 +1,791 @@
+# -*- coding: utf-8 -*-
+"""Version-agnostic stream probing, framerate drift, and dialogue-anchor alignment.
+
+Pure Python (stdlib + requests); no ffmpeg, Pillow, RenderCapture, or Kodi UI
+dependency. Designed to work identically on Fire TV Stick, macOS, Linux, and
+Windows before playback starts. Alignment proposals always require adult review.
+"""
+import bisect
+import hashlib
+from html import unescape
+import math
+import re
+import statistics
+import struct
+import unicodedata
+from urllib.parse import parse_qsl, urlsplit
+
+from resources.lib.modules.family_filters import FilterError, MAX_BYTES, MAX_SECONDS, number, timestamp
+
+HASH_CHUNK = 65536
+PROBE_CHUNK = 131072
+SAFE_STREAM_HEADERS = frozenset(('user-agent', 'referer', 'cookie', 'authorization', 'accept', 'origin'))
+
+FILM_FPS = 24000.0 / 1001.0  # 23.976023976...
+STANDARD_FPS = (FILM_FPS, 24.0, 25.0, 30000.0 / 1001.0, 30.0)
+STANDARD_FPS_RATIOS = (
+    ('No rate change (1:1)', 1.0),
+    ('23.976 fps -> 25.000 fps (PAL speedup)', FILM_FPS / 25.0),
+    ('25.000 fps -> 23.976 fps (PAL slowdown)', 25.0 / FILM_FPS),
+    ('23.976 fps -> 24.000 fps (true 24p)', 1000.0 / 1001.0),
+    ('24.000 fps -> 23.976 fps (NTSC film)', 1001.0 / 1000.0),
+    ('24.000 fps -> 25.000 fps (PAL speedup)', 24.0 / 25.0),
+    ('25.000 fps -> 24.000 fps (PAL slowdown)', 25.0 / 24.0),
+)
+
+
+def compute_moviehash(size, head, tail):
+    """Official OpenSubtitles 64-bit hash of size + first 64 KiB + last 64 KiB."""
+    if isinstance(size, bool) or not isinstance(size, int) or size < HASH_CHUNK:
+        raise FilterError('Stream is too small for OpenSubtitles file hashing')
+    if not isinstance(head, (bytes, bytearray)) or not isinstance(tail, (bytes, bytearray)):
+        raise FilterError('Stream chunks must be bytes')
+    if len(head) < HASH_CHUNK or len(tail) < HASH_CHUNK:
+        raise FilterError('Insufficient stream bytes for OpenSubtitles file hashing')
+    total = size
+    for chunk in (head[:HASH_CHUNK], tail[-HASH_CHUNK:]):
+        for (word,) in struct.iter_unpack('<Q', chunk):
+            total = (total + word) & 0xFFFFFFFFFFFFFFFF
+    return '%016x' % total
+
+
+def _ebml_vint(buf, pos, keep_marker=False):
+    if pos >= len(buf):
+        return None, pos
+    first = buf[pos]
+    if first == 0:
+        return None, pos
+    length = 1
+    mask = 0x80
+    while not (first & mask):
+        mask >>= 1
+        length += 1
+        if length > 8:
+            return None, pos
+    if pos + length > len(buf):
+        return None, pos
+    value = first if keep_marker else (first & (mask - 1))
+    for i in range(1, length):
+        value = (value << 8) | buf[pos + i]
+    if not keep_marker:
+        all_ones = (1 << (7 * length)) - 1
+        if value == all_ones:
+            return -1, pos + length  # Unknown/streaming EBML size
+    return value, pos + length
+
+
+def _ebml_uint(raw):
+    value = 0
+    for byte in raw:
+        value = (value << 8) | byte
+    return value
+
+
+def _ebml_float(raw):
+    if len(raw) == 4:
+        return struct.unpack('>f', raw)[0]
+    if len(raw) == 8:
+        return struct.unpack('>d', raw)[0]
+    return None
+
+
+def parse_mkv_header(data):
+    """Extract duration, video FPS, and subtitle track info from MKV/WebM bytes."""
+    if not data or len(data) < 16 or data[:4] != b'\x1a\x45\xdf\xa3':
+        return None
+    pos, steps = 0, 0
+    duration = None
+    fps = None
+    subtitles = []
+    timestamp_scale = 1000000
+
+    def walk_info(buf, start, end):
+        nonlocal timestamp_scale, duration
+        p, raw_dur = start, None
+        for _ in range(128):
+            if p >= end:
+                break
+            eid, p = _ebml_vint(buf, p, keep_marker=True)
+            size, p = _ebml_vint(buf, p, keep_marker=False)
+            if eid is None or size is None or size < 0 or p + size > end:
+                break
+            payload = buf[p:p + size]
+            if eid == 0x2AD7B1 and 1 <= size <= 8:
+                timestamp_scale = _ebml_uint(payload) or 1000000
+            elif eid == 0x4489 and size in (4, 8):
+                raw_dur = _ebml_float(payload)
+            p += size
+        if raw_dur is not None and math.isfinite(raw_dur) and raw_dur > 0:
+            sec = raw_dur * timestamp_scale / 1e9
+            if 0 < sec <= MAX_SECONDS:
+                duration = sec
+
+    def walk_track_entry(buf, start, end):
+        nonlocal fps
+        p = start
+        track_type = None
+        default_dur = None
+        codec = ''
+        lang = ''
+        for _ in range(128):
+            if p >= end:
+                break
+            eid, p = _ebml_vint(buf, p, keep_marker=True)
+            size, p = _ebml_vint(buf, p, keep_marker=False)
+            if eid is None or size is None or size < 0 or p + size > end:
+                break
+            payload = buf[p:p + size]
+            if eid == 0x83 and 1 <= size <= 4:
+                track_type = _ebml_uint(payload)
+            elif eid == 0x23E383 and 1 <= size <= 8:
+                default_dur = _ebml_uint(payload)
+            elif eid == 0x86 and size <= 64:
+                codec = payload.decode('ascii', 'ignore').strip('\x00')
+            elif eid in (0x22B59C, 0x22B59D) and size <= 32:
+                lang = payload.decode('ascii', 'ignore').strip('\x00')
+            p += size
+        if track_type == 1 and default_dur and fps is None:
+            candidate = 1e9 / default_dur
+            if 10.0 <= candidate <= 240.0:
+                fps = candidate
+        elif track_type == 17 and len(subtitles) < 32:
+            subtitles.append({'codec': codec or 'unknown', 'language': lang or 'und'})
+
+    def walk_tracks(buf, start, end):
+        p = start
+        for _ in range(128):
+            if p >= end:
+                break
+            eid, p = _ebml_vint(buf, p, keep_marker=True)
+            size, p = _ebml_vint(buf, p, keep_marker=False)
+            if eid is None or size is None or size < 0:
+                break
+            stop = min(end, p + size)
+            if eid == 0xAE:
+                walk_track_entry(buf, p, stop)
+            if p + size > end:
+                break
+            p += size
+
+    while pos < len(data) and steps < 200:
+        steps += 1
+        eid, pos = _ebml_vint(data, pos, keep_marker=True)
+        size, pos = _ebml_vint(data, pos, keep_marker=False)
+        if eid is None or size is None:
+            break
+        if eid == 0x18538067:  # Segment: descend into its children
+            seg_end = len(data) if size < 0 else min(len(data), pos + size)
+            sp = pos
+            for _ in range(200):
+                if sp >= seg_end:
+                    break
+                ceid, sp = _ebml_vint(data, sp, keep_marker=True)
+                csize, sp = _ebml_vint(data, sp, keep_marker=False)
+                if ceid is None or csize is None:
+                    break
+                if ceid == 0x1F43B675:  # Cluster starts media payload
+                    break
+                cend = seg_end if csize < 0 else min(seg_end, sp + csize)
+                if ceid == 0x1549A966:
+                    walk_info(data, sp, cend)
+                elif ceid == 0x1654AE6B:
+                    walk_tracks(data, sp, cend)
+                if csize < 0 or sp + csize > seg_end:
+                    break
+                sp += csize
+            break
+        if size < 0 or pos + size > len(data):
+            break
+        pos += size
+    return {'container': 'mkv', 'duration': duration, 'fps': fps, 'subtitle_tracks': subtitles}
+
+
+def _iter_mp4_boxes(buf, start, end):
+    pos, count = start, 0
+    while pos + 8 <= end and count < 256:
+        count += 1
+        size, box_type = struct.unpack('>I4s', buf[pos:pos + 8])
+        header = 8
+        if size == 1:
+            if pos + 16 > end:
+                break
+            size = struct.unpack('>Q', buf[pos + 8:pos + 16])[0]
+            header = 16
+        elif size == 0:
+            size = end - pos
+        if size < header or pos + size > end:
+            break
+        yield box_type, pos + header, pos + size
+        pos += size
+
+
+def parse_mp4_header(head, tail=b''):
+    """Extract duration and video FPS from MP4/MOV moov atom (head or tail)."""
+    if not head or len(head) < 12 or head[4:8] != b'ftyp':
+        return None
+    duration = None
+    fps = None
+
+    def parse_moov(buf, start, end):
+        nonlocal duration, fps
+        for btype, bstart, bend in _iter_mp4_boxes(buf, start, end):
+            if btype == b'mvhd' and bend - bstart >= 20:
+                version = buf[bstart]
+                if version == 0 and bend - bstart >= 20:
+                    timescale, dur = struct.unpack('>II', buf[bstart + 12:bstart + 20])
+                elif version == 1 and bend - bstart >= 32:
+                    timescale, dur = struct.unpack('>IQ', buf[bstart + 20:bstart + 32])
+                else:
+                    timescale, dur = 0, 0
+                if timescale > 0 and dur > 0:
+                    sec = dur / float(timescale)
+                    if 0 < sec <= MAX_SECONDS:
+                        duration = sec
+            elif btype == b'trak' and fps is None:
+                for ttype, tstart, tend in _iter_mp4_boxes(buf, bstart, bend):
+                    if ttype != b'mdia':
+                        continue
+                    is_video, md_scale, sample_delta = False, 0, 0
+                    for mtype, mstart, mend in _iter_mp4_boxes(buf, tstart, tend):
+                        if mtype == b'hdlr' and mend - mstart >= 12:
+                            is_video = buf[mstart + 8:mstart + 12] == b'vide'
+                        elif mtype == b'mdhd' and mend - mstart >= 20:
+                            ver = buf[mstart]
+                            if ver == 0 and mend - mstart >= 16:
+                                md_scale = struct.unpack('>I', buf[mstart + 12:mstart + 16])[0]
+                            elif ver == 1 and mend - mstart >= 24:
+                                md_scale = struct.unpack('>I', buf[mstart + 20:mstart + 24])[0]
+                        elif mtype == b'minf':
+                            for ntype, nstart, nend in _iter_mp4_boxes(buf, mstart, mend):
+                                if ntype != b'stbl':
+                                    continue
+                                for stype, sstart, send in _iter_mp4_boxes(buf, nstart, nend):
+                                    if stype == b'stts' and send - sstart >= 16:
+                                        entries = struct.unpack('>I', buf[sstart + 4:sstart + 8])[0]
+                                        if entries >= 1:
+                                            _, sample_delta = struct.unpack('>II', buf[sstart + 8:sstart + 16])
+                    if is_video and md_scale > 0 and sample_delta > 0:
+                        candidate = md_scale / float(sample_delta)
+                        if 10.0 <= candidate <= 240.0:
+                            fps = candidate
+
+    for blob in (head, tail):
+        if not blob:
+            continue
+        for btype, bstart, bend in _iter_mp4_boxes(blob, 0, len(blob)):
+            if btype == b'moov':
+                parse_moov(blob, bstart, bend)
+                break
+        if duration is not None or fps is not None:
+            break
+        # Handle tail slice that starts mid-file before a trailing moov atom.
+        idx = blob.find(b'moov')
+        if idx >= 4:
+            size = struct.unpack('>I', blob[idx - 4:idx])[0]
+            if 8 <= size <= len(blob) - (idx - 4):
+                parse_moov(blob, idx + 4, idx - 4 + size)
+                if duration is not None or fps is not None:
+                    break
+    return {'container': 'mp4', 'duration': duration, 'fps': fps, 'subtitle_tracks': []}
+
+
+def _parse_stream_url(stream_url):
+    raw_url, sep, pipe = str(stream_url or '').partition('|')
+    parsed = urlsplit(raw_url)
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        return None, {}
+    headers = {}
+    if sep and pipe:
+        for key, value in parse_qsl(pipe, keep_blank_values=False):
+            if key.lower() in SAFE_STREAM_HEADERS and not re.search(r'[\r\n]', key + value):
+                headers[key] = value
+    return raw_url, headers
+
+
+def _read_bounded(response, limit):
+    chunks, total = [], 0
+    for chunk in response.iter_content(chunk_size=16384):
+        if not chunk:
+            continue
+        remaining = limit - total
+        if remaining <= 0:
+            break
+        chunks.append(chunk[:remaining])
+        total += min(len(chunk), remaining)
+        if total >= limit:
+            break
+    return b''.join(chunks)
+
+
+def probe_stream(stream_url, request=None, timeout=(2.5, 4.0)):
+    """Read bounded head/tail HTTP Range slices to extract hash, FPS, and duration.
+
+    Returns None gracefully if the server does not support Range requests or is
+    unreachable. Never logs or stores stream URLs or credentials.
+    """
+    url, base_headers = _parse_stream_url(stream_url)
+    if not url:
+        return None
+    session = None
+    if request is None:
+        try:
+            from requests import Session
+            session = Session()
+            session.trust_env = False
+            request = session.request
+        except Exception:
+            return None
+
+    def fetch_range(start, end):
+        headers = dict(base_headers)
+        headers['Range'] = 'bytes=%d-%d' % (start, end)
+        resp = None
+        try:
+            resp = request('GET', url, headers=headers, timeout=timeout, stream=True, allow_redirects=True)
+            if resp.status_code != 206:
+                return None, None
+            cr = resp.headers.get('Content-Range', '')
+            match = re.match(r'^bytes\s+(\d+)-(\d+)/(\d+)$', cr.strip())
+            if not match:
+                return None, None
+            total_size = int(match.group(3))
+            body = _read_bounded(resp, end - start + 1)
+            return body, total_size
+        finally:
+            if resp is not None:
+                resp.close()
+
+    try:
+        head, total = fetch_range(0, PROBE_CHUNK - 1)
+        if not head or not total or total < HASH_CHUNK or len(head) < HASH_CHUNK:
+            return None
+        tail_start = max(0, total - PROBE_CHUNK)
+        tail, _ = fetch_range(tail_start, total - 1)
+        if not tail or len(tail) < HASH_CHUNK:
+            return None
+        moviehash = compute_moviehash(total, head[:HASH_CHUNK], tail[-HASH_CHUNK:])
+        meta = parse_mkv_header(head) or parse_mp4_header(head, tail) or {
+            'container': 'unknown', 'duration': None, 'fps': None, 'subtitle_tracks': []}
+        dur = meta['duration']
+        material = 'v1:%s:%d:%s' % (moviehash, total, '%.1f' % dur if dur is not None else '')
+        return {
+            'size': total,
+            'moviehash': moviehash,
+            'container': meta['container'],
+            'duration': dur,
+            'fps': meta['fps'],
+            'subtitle_tracks': meta['subtitle_tracks'],
+            'fingerprint': hashlib.sha256(material.encode('ascii')).hexdigest(),
+        }
+    except Exception:
+        return None
+    finally:
+        if session is not None:
+            session.close()
+
+
+def snap_fps_ratio(scale, tolerance=0.0006):
+    """Snap a measured speed ratio to a standard cinema/PAL conversion if close."""
+    best_label, best_ratio, best_diff = None, None, float('inf')
+    for label, ratio in STANDARD_FPS_RATIOS:
+        diff = abs(scale - ratio)
+        if diff < best_diff:
+            best_label, best_ratio, best_diff = label, ratio, diff
+    if best_diff <= tolerance:
+        return best_label, best_ratio
+    return None, None
+
+
+def fps_conversion_map(source_fps, target_fps):
+    """Build an affine time_map converting filter timestamps from source_fps to target_fps."""
+    src = number(source_fps, 10, 240)
+    dst = number(target_fps, 10, 240)
+    scale = src / dst
+    if not 0.85 <= scale <= 1.15:
+        raise FilterError('Framerate ratio outside supported range')
+    label, snapped = snap_fps_ratio(scale, tolerance=0.0006)
+    final_scale = snapped if snapped is not None else scale
+    return {'mode': 'affine', 'scale': final_scale, 'offset': 0.0}, (label or '%.3f -> %.3f fps' % (src, dst))
+
+
+def fit_affine_landmarks(reference1, actual1, reference2, actual2):
+    """Fit constant offset or standard cinema FPS drift from two measured landmarks.
+
+    Rejects non-standard drift ratios (strong indicator of a different editorial cut).
+    """
+    r1, a1 = number(reference1), timestamp(actual1)
+    r2, a2 = timestamp(reference2), timestamp(actual2)
+    if abs(r2 - r1) < 60:
+        raise FilterError('Use a second reference at least one minute away, preferably late in the video')
+    if r2 < r1:
+        r1, a1, r2, a2 = r2, a2, r1, a1
+    raw_scale = (a2 - a1) / (r2 - r1)
+    off1, off2 = a1 - r1, a2 - r2
+    if abs(off2 - off1) <= 0.25:
+        avg = number((off1 + off2) / 2.0, -3600, 3600)
+        return {'kind': 'constant', 'offset': avg, 'scale': 1.0, 'time_map': None,
+                'label': 'Constant offset verified across 2 landmarks'}
+    label, ratio = snap_fps_ratio(raw_scale, tolerance=0.0006)
+    if ratio is not None and ratio != 1.0:
+        o1, o2 = a1 - ratio * r1, a2 - ratio * r2
+        if abs(o2 - o1) <= 0.5:
+            offset = number((o1 + o2) / 2.0, -3600, 3600)
+            return {'kind': 'fps_drift', 'offset': offset, 'scale': ratio,
+                    'time_map': {'mode': 'affine', 'scale': ratio, 'offset': offset},
+                    'label': label}
+    raise FilterError(
+        'The two landmarks disagree by %.2fs (implied rate %.4fx, not a standard framerate ratio). '
+        'This stream is likely a different cut/edition; use Subtitle Alignment or choose a matching release.' %
+        (abs(off2 - off1), raw_scale))
+
+
+def parse_subtitle_cues(text):
+    """Parse SRT/WebVTT text into [(start, end, mid, normalized_text, words), ...]."""
+    if len(text.encode('utf-8')) > MAX_BYTES:
+        raise FilterError('Subtitle file exceeds 2 MiB')
+    cleaned = text.lstrip('\ufeff').replace('\r\n', '\n').strip()
+    is_vtt = cleaned.startswith('WEBVTT')
+    if is_vtt and 'X-TIMESTAMP-MAP' in cleaned:
+        raise FilterError('Segmented WebVTT timestamp maps are not supported')
+    blocks = re.split(r'\n\s*\n', cleaned)
+    if is_vtt:
+        header = blocks.pop(0).splitlines()
+        if not re.fullmatch(r'WEBVTT(?:[ \t].*)?', header[0]) or any('-->' in line for line in header):
+            raise FilterError('Invalid WebVTT header')
+    cues = []
+    for block in blocks:
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        if is_vtt and (lines[0] in ('STYLE', 'REGION', 'NOTE') or lines[0].startswith(('NOTE ', 'NOTE\t'))):
+            continue
+        if lines and (lines[0].strip().isdigit() or (is_vtt and '-->' not in lines[0])):
+            lines.pop(0)
+        if len(lines) < 2 or '-->' not in lines[0]:
+            continue
+        times = lines.pop(0).split('-->')
+        if len(times) != 2:
+            continue
+        if is_vtt:
+            parts = times[1].strip().split()
+            if not parts:
+                continue
+            times[1] = parts[0]
+        try:
+            start, end = timestamp(times[0].strip()), timestamp(times[1].strip())
+        except FilterError:
+            continue
+        if end <= start:
+            continue
+        raw = unescape(re.sub(r'<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\([^)]*\)', ' ', ' '.join(lines)))
+        raw = re.sub(r'^[A-Z0-9 ._-]{2,20}:\s*', '', raw.strip())
+        norm = unicodedata.normalize('NFKC', raw).casefold()
+        words = re.findall(r'[a-z0-9]+', norm)
+        if not words:
+            continue
+        cues.append((start, end, (start + end) / 2.0, ' '.join(words), tuple(words)))
+    if not cues:
+        raise FilterError('No usable dialogue cues found in subtitle file')
+    return cues
+
+
+def _lis_pairs(pairs):
+    """Longest strictly increasing subsequence in dst_mid for sorted (src, dst) pairs."""
+    if not pairs:
+        return []
+    tails = []
+    tail_idx = []
+    prev = [-1] * len(pairs)
+    for i, (_, dst) in enumerate(pairs):
+        pos = bisect.bisect_left(tails, dst)
+        if pos == len(tails):
+            tails.append(dst)
+            tail_idx.append(i)
+        else:
+            tails[pos] = dst
+            tail_idx[pos] = i
+        if pos > 0:
+            prev[i] = tail_idx[pos - 1]
+    out = []
+    k = tail_idx[-1]
+    while k >= 0:
+        out.append(pairs[k])
+        k = prev[k]
+    out.reverse()
+    return out
+
+
+def _match_dialogue_cues(src_cues, dst_cues):
+    """Match unambiguous dialogue cues between source (filter) and target (stream) SRTs."""
+    # Filter to informative dialogue cues (>= 3 words or >= 16 chars).
+    src_info = [c for c in src_cues if len(c[4]) >= 3 or len(c[3]) >= 16]
+    dst_info = [c for c in dst_cues if len(c[4]) >= 3 or len(c[3]) >= 16]
+    if not src_info or not dst_info:
+        return []
+
+    src_counts = {}
+    for _, _, _, text, _ in src_info:
+        src_counts[text] = src_counts.get(text, 0) + 1
+    dst_exact = {}
+    for idx, (_, _, _, text, _) in enumerate(dst_info):
+        dst_exact.setdefault(text, []).append(idx)
+
+    shingle_index = {}
+    for idx, (_, _, _, _, words) in enumerate(dst_info):
+        if len(words) < 3:
+            continue
+        seen = set()
+        for i in range(len(words) - 2):
+            shingle = (words[i], words[i + 1], words[i + 2])
+            if shingle not in seen:
+                seen.add(shingle)
+                shingle_index.setdefault(shingle, []).append(idx)
+    # Ignore very common 3-word phrases that appear > 3 times.
+    shingle_index = {k: v for k, v in shingle_index.items() if len(v) <= 3}
+
+    raw_matches = []
+    used_dst = {}
+    for _, _, smid, stext, swords in src_info:
+        if src_counts.get(stext, 0) != 1:
+            continue
+        exact_hits = dst_exact.get(stext)
+        if exact_hits and len(exact_hits) == 1:
+            didx = exact_hits[0]
+            raw_matches.append((smid, dst_info[didx][2], 1.0, didx))
+            used_dst[didx] = used_dst.get(didx, 0) + 1
+            continue
+        if len(swords) < 3:
+            continue
+        counts = {}
+        for i in range(len(swords) - 2):
+            for didx in shingle_index.get((swords[i], swords[i + 1], swords[i + 2]), ()):
+                counts[didx] = counts.get(didx, 0) + 1
+        if not counts:
+            continue
+        sset = set(swords)
+        scored = []
+        for didx, hits in counts.items():
+            if len(swords) >= 4 and hits < 2:
+                continue
+            dset = set(dst_info[didx][4])
+            jaccard = len(sset & dset) / float(len(sset | dset))
+            if jaccard >= 0.60:
+                scored.append((jaccard, didx))
+        if not scored:
+            continue
+        scored.sort(reverse=True)
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.15:
+            continue
+        didx = scored[0][1]
+        raw_matches.append((smid, dst_info[didx][2], scored[0][0], didx))
+        used_dst[didx] = used_dst.get(didx, 0) + 1
+
+    # Drop any target cue claimed by multiple source cues; deduplicate source timestamps.
+    unique = []
+    last_src = -1.0
+    for smid, dmid, _, didx in sorted(raw_matches, key=lambda x: x[0]):
+        if used_dst.get(didx, 0) != 1 or smid <= last_src:
+            continue
+        unique.append((smid, dmid))
+        last_src = smid
+    return _lis_pairs(unique)
+
+
+def _fit_single_affine(pairs):
+    """RANSAC affine fit over monotonic (src, dst) pairs."""
+    n = len(pairs)
+    span = pairs[-1][0] - pairs[0][0]
+    min_sep = max(30.0, span * 0.2)
+    step = max(1, n // 24)
+    candidates = []
+    # Always test standard cinema ratios with median offsets first.
+    for _, ratio in STANDARD_FPS_RATIOS:
+        med_off = statistics.median(d - ratio * s for s, d in pairs)
+        candidates.append((ratio, med_off))
+    for i in range(0, n, step):
+        for j in range(i + 1, n, step):
+            ds = pairs[j][0] - pairs[i][0]
+            if ds < min_sep:
+                continue
+            slope = (pairs[j][1] - pairs[i][1]) / ds
+            if not 0.90 <= slope <= 1.10:
+                continue
+            _, snapped = snap_fps_ratio(slope, tolerance=0.0008)
+            sc = snapped if snapped is not None else slope
+            off = pairs[i][1] - sc * pairs[i][0]
+            candidates.append((sc, off))
+    best_inliers, best_model = [], (1.0, 0.0)
+    for sc, off in candidates:
+        inliers = [(s, d) for s, d in pairs if abs(d - (sc * s + off)) <= 0.5]
+        if len(inliers) > len(best_inliers):
+            best_inliers = inliers
+            best_model = (sc, off)
+    if not best_inliers:
+        return None
+    # Refine offset using median on inliers; refine slope via least-squares then snap.
+    xs = [s for s, _ in best_inliers]
+    ys = [d for _, d in best_inliers]
+    mx, my = statistics.mean(xs), statistics.mean(ys)
+    denom = sum((x - mx) ** 2 for x in xs)
+    raw_slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / denom if denom > 0 else best_model[0]
+    label, snapped = snap_fps_ratio(raw_slope, tolerance=0.0008)
+    scale = snapped if snapped is not None else raw_slope
+    offset = statistics.median(y - scale * x for x, y in zip(xs, ys))
+    residuals = [abs(d - (scale * s + offset)) for s, d in pairs]
+    inlier_flags = [r <= 0.5 for r in residuals]
+    # Check for any contiguous cluster of >= 3 outliers (indicates a real cut/shift!).
+    max_outlier_run, run = 0, 0
+    for ok in inlier_flags:
+        if ok:
+            run = 0
+        else:
+            run += 1
+            if run > max_outlier_run:
+                max_outlier_run = run
+    inlier_ratio = sum(inlier_flags) / float(n)
+    med_err = statistics.median(r for r, ok in zip(residuals, inlier_flags) if ok)
+    return {
+        'scale': scale,
+        'offset': offset,
+        'fps_label': label if (label and scale != 1.0) else None,
+        'inlier_ratio': inlier_ratio,
+        'max_outlier_run': max_outlier_run,
+        'median_error': med_err,
+        'inlier_count': sum(inlier_flags),
+    }
+
+
+def _estimate_base_scale(pairs):
+    """Estimate underlying FPS scale from local pair slopes (immune to cut jumps)."""
+    slopes = []
+    n = len(pairs)
+    for i in range(n):
+        s1, d1 = pairs[i]
+        for j in range(i + 1, min(n, i + 12)):
+            ds = pairs[j][0] - s1
+            if 15.0 <= ds <= 400.0:
+                slope = (pairs[j][1] - d1) / ds
+                if 0.92 <= slope <= 1.08:
+                    slopes.append(slope)
+    if not slopes:
+        return 1.0, None
+    med = statistics.median(slopes)
+    label, snapped = snap_fps_ratio(med, tolerance=0.0012)
+    if snapped is not None:
+        return snapped, (label if snapped != 1.0 else None)
+    return 1.0, None
+
+
+def align_subtitles(source_srt, target_srt):
+    """Compute a verified affine or piecewise warp mapping source_srt -> target_srt.
+
+    Handles constant studio-bumper offsets, PAL 25fps / 24fps framerate drift,
+    broadcast commercial shifts, and Theatrical <-> Extended editorial cuts while
+    reporting unreviewed extra-footage gaps explicitly.
+    """
+    src_cues = parse_subtitle_cues(source_srt)
+    dst_cues = parse_subtitle_cues(target_srt)
+    src_span = src_cues[-1][1] - src_cues[0][0]
+    min_anchors = 8 if src_span >= 600 else 4
+    pairs = _match_dialogue_cues(src_cues, dst_cues)
+    if len(pairs) < min_anchors:
+        raise FilterError(
+            'Could not find enough matching dialogue lines between the two subtitle files '
+            '(%d found, need at least %d). Verify both subtitles belong to the same title and language.' %
+            (len(pairs), min_anchors))
+    matched_span = pairs[-1][0] - pairs[0][0]
+    if src_span > 0 and matched_span < src_span * 0.25:
+        raise FilterError('Matched dialogue spans too little of the video to align safely')
+
+    affine = _fit_single_affine(pairs)
+    if affine and affine['inlier_ratio'] >= 0.85 and affine['max_outlier_run'] < 3 and affine['median_error'] <= 0.5:
+        scale, offset = affine['scale'], affine['offset']
+        time_map = {'mode': 'affine', 'scale': scale, 'offset': offset}
+        rate_note = ' | ' + affine['fps_label'] if affine['fps_label'] else ''
+        return {
+            'time_map': time_map,
+            'anchor_count': affine['inlier_count'],
+            'median_error': affine['median_error'],
+            'detected_fps_change': affine['fps_label'],
+            'cut_jumps': [],
+            'unreviewed_gaps': [],
+            'summary': 'Dialogue alignment: %d anchors, median error %.2fs, offset %+.2fs%s' % (
+                affine['inlier_count'], affine['median_error'], offset, rate_note),
+        }
+
+    # Piecewise regime segmentation for commercial breaks or different editorial cuts.
+    base_scale, fps_label = _estimate_base_scale(pairs)
+    residuals = [d - base_scale * s for s, d in pairs]
+    raw_plateaus = []
+    current = [(pairs[0][0], pairs[0][1], residuals[0])]
+    for (s, d), r in zip(pairs[1:], residuals[1:]):
+        cur_med = statistics.median(item[2] for item in current)
+        if abs(r - cur_med) <= 0.65:
+            current.append((s, d, r))
+        else:
+            raw_plateaus.append(current)
+            current = [(s, d, r)]
+    raw_plateaus.append(current)
+
+    min_cluster = 3 if len(pairs) >= 12 else 2
+    plateaus = [p for p in raw_plateaus if len(p) >= min_cluster]
+    if not plateaus:
+        raise FilterError('Dialogue alignment did not find consistent timing segments; check editions')
+
+    # Merge adjacent plateaus whose medians agree after noise removal.
+    merged = [plateaus[0]]
+    for p in plateaus[1:]:
+        prev_med = statistics.median(item[2] for item in merged[-1])
+        cur_med = statistics.median(item[2] for item in p)
+        if abs(cur_med - prev_med) <= 0.65:
+            merged[-1] = merged[-1] + p
+        else:
+            merged.append(p)
+
+    # Build clean monotonic knots and detect editorial jumps / unreviewed extra footage.
+    knots = []
+    cut_jumps = []
+    unreviewed_gaps = []
+    all_errors = []
+    total_anchors = 0
+    prev_end_dst = None
+    prev_med = None
+    for p in merged:
+        med = statistics.median(item[2] for item in p)
+        total_anchors += len(p)
+        for s, d, _ in p:
+            all_errors.append(abs(d - (base_scale * s + med)))
+        p_knots = [(p[0][0], base_scale * p[0][0] + med)]
+        if p[-1][0] > p[0][0] + 1.0:
+            p_knots.append((p[-1][0], base_scale * p[-1][0] + med))
+        if prev_med is not None:
+            delta = med - prev_med
+            if abs(delta) >= 1.0:
+                cut_jumps.append((prev_end_dst, p_knots[0][1], delta))
+            if delta > 3.0:
+                unreviewed_gaps.append((prev_end_dst, p_knots[0][1], delta))
+        for ks, kd in p_knots:
+            if knots and (ks <= knots[-1][0] + 0.01 or kd <= knots[-1][1] + 0.01):
+                continue
+            knots.append((ks, kd))
+        prev_end_dst = p_knots[-1][1]
+        prev_med = med
+
+    if total_anchors < min_anchors or len(knots) < 2:
+        raise FilterError('Not enough consistent dialogue segments to build a piecewise timing map')
+    med_err = statistics.median(all_errors)
+    if med_err > 0.5:
+        raise FilterError('Dialogue timing residuals are too high (median %.2fs) for safe alignment' % med_err)
+
+    rate_note = ' | ' + fps_label if fps_label else ''
+    gap_note = ' | WARNING: %d extra-footage gap(s) detected in stream' % len(unreviewed_gaps) if unreviewed_gaps else ''
+    return {
+        'time_map': {'mode': 'piecewise', 'scale': base_scale, 'anchors': knots},
+        'anchor_count': total_anchors,
+        'median_error': med_err,
+        'detected_fps_change': fps_label,
+        'cut_jumps': cut_jumps,
+        'unreviewed_gaps': unreviewed_gaps,
+        'summary': 'Piecewise dialogue alignment: %d anchors across %d segments, median error %.2fs%s%s' % (
+            total_anchors, len(merged), med_err, rate_note, gap_note),
+    }

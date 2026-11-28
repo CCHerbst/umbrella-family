@@ -9,12 +9,12 @@ def plain(value):
     return ' '.join(str(value).replace('[', '(').replace(']', ')').split())[:500]
 
 
-def audit_rows(data, thresholds=None, offset=0, padding=0.5, mute=False):
+def audit_rows(data, thresholds=None, offset=0, padding=0.5, mute=False, time_map=None):
     rows = []
     for original in data['segments']:
         # Timing uses the same implementation as real filtering, but deliberately
         # includes disabled categories. Never describe a negative/invalid range.
-        one = compile_timeline({'segments': [original]}, offset=offset, padding=padding, mute=True)
+        one = compile_timeline({'segments': [original]}, offset=offset, padding=padding, mute=True, time_map=time_map)
         start, end = one[original['action']][0]
         action = rule_action(original, thresholds, mute)
         threshold = int((thresholds or {}).get(original['category'], 1))

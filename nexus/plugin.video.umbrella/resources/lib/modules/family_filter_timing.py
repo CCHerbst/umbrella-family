@@ -12,15 +12,64 @@ import time
 from resources.lib.modules.family_filters import FilterError, number, timestamp
 
 
-def timing_key(url, identity, data, subtitles=None):
-    # Include query and headers: rotating signed URLs cause a safe cache miss.
-    # Never store the URL, credentials, headers or release name in the database.
+def timing_key(url, identity, data, subtitles=None, media_fingerprint=None):
+    # Include query and headers when no binary media fingerprint is available:
+    # rotating signed URLs cause a safe cache miss. When a verified binary
+    # fingerprint (moviehash + size + duration) is supplied, alignment survives
+    # signed URL rotation without storing URLs, credentials, or headers.
     def revision(item):
         if item is None:
             return None
         return item['metadata'].get('fingerprint') or item
-    material = [url, identity, revision(data), revision(subtitles)]
+    if media_fingerprint:
+        material = ['media', str(media_fingerprint), identity, revision(data), revision(subtitles)]
+    else:
+        material = [url, identity, revision(data), revision(subtitles)]
     return hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+
+
+def read_alignment(path, key):
+    """Read a persisted affine/piecewise alignment spec, or None if unavailable."""
+    try:
+        with closing(sqlite3.connect(path, timeout=1)) as conn, conn as db:
+            row = db.execute('SELECT spec FROM family_alignment WHERE key=?', (key,)).fetchone()
+        if row:
+            spec = json.loads(row[0])
+            if isinstance(spec, dict):
+                scene = number(spec.get('scene', 0), -3600, 3600)
+                subtitle = number(spec.get('subtitle', 0), -3600, 3600)
+                time_map = spec.get('time_map')
+                if time_map is not None and not isinstance(time_map, dict):
+                    return None
+                return {'scene': scene, 'subtitle': subtitle, 'time_map': time_map,
+                        'status': str(spec.get('status', ''))[:200]}
+    except (sqlite3.Error, FilterError, TypeError, ValueError):
+        pass
+    return None
+
+
+def save_alignment(path, key, scene, subtitle, time_map=None, status=''):
+    scene, subtitle = number(scene, -3600, 3600), number(subtitle, -3600, 3600)
+    payload = json.dumps({'scene': scene, 'subtitle': subtitle, 'time_map': time_map,
+                          'status': str(status or '')[:200]}, sort_keys=True)
+    try:
+        with closing(sqlite3.connect(path, timeout=1)) as conn, conn as db:
+            db.execute('CREATE TABLE IF NOT EXISTS family_alignment '
+                       '(key TEXT PRIMARY KEY, spec TEXT, updated REAL)')
+            db.execute('INSERT OR REPLACE INTO family_alignment VALUES (?, ?, ?)',
+                       (key, payload, time.time()))
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def forget_alignment(path, key):
+    try:
+        with closing(sqlite3.connect(path, timeout=1)) as conn, conn as db:
+            db.execute('DELETE FROM family_alignment WHERE key=?', (key,))
+        return True
+    except sqlite3.Error:
+        return False
 
 
 def read_timing(path, key):

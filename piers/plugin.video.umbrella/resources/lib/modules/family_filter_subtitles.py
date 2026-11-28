@@ -66,7 +66,7 @@ def identity(media_type, imdb, season=None, episode=None, episode_imdb=''):
     return result
 
 
-def search_parameters(expected, language):
+def search_parameters(expected, language, moviehash=None):
     params = {'languages': language_code(language), 'foreign_parts_only': 'exclude',
               'ai_translated': 'exclude', 'machine_translated': 'exclude', 'page': 1}
     if expected['type'] == 'movie':
@@ -74,6 +74,10 @@ def search_parameters(expected, language):
     else:
         params.update(type='episode', parent_imdb_id=imdb_number(expected['imdb']),
                       season_number=expected['season'], episode_number=expected['episode'])
+    if moviehash is not None:
+        cleaned = str(moviehash).strip().lower()
+        if re.fullmatch(r'[0-9a-f]{16}', cleaned):
+            params['moviehash'] = cleaned
     return params
 
 
@@ -127,19 +131,22 @@ def candidates(payload, expected, language, release):
                               metadata, filename + ' ' + edition, expected.get('episode_imdb', ''))
             if re.search(r'(?i)(?:^|[ ._-])(?:cd|disc|disk)[ ._-]*\d', filename + ' ' + edition):
                 continue
+            hash_match = attrs.get('moviehash_match') is True
             filename, edition = clean_text(filename), clean_text(edition)
             metadata.update(filename=filename, edition=edition, title=clean_text(feature.get('movie_name') or feature.get('title')),
                             author=clean_text((attrs.get('uploader') or {}).get('name')), language=language,
-                            provider='OpenSubtitles', provider_file_id=file_id,
-                            notes='Provider identity matched; edition, completeness and timing remain unverified.')
+                            provider='OpenSubtitles', provider_file_id=file_id, moviehash_match=hash_match,
+                            notes=('OpenSubtitles binary file-hash matched this stream; review completeness and timing.'
+                                   if hash_match else
+                                   'Provider identity matched; edition, completeness and timing remain unverified.'))
             # Ranking is local convenience only, never a confidence/safety score.
             score = max(SequenceMatcher(None, release.lower()[:250], name.lower()).ratio()
                         for name in (filename, edition))
-            result.append({'file_id': file_id, 'metadata': metadata, 'score': score})
+            result.append({'file_id': file_id, 'metadata': metadata, 'score': score, 'hash_match': hash_match})
             seen.add(file_id)
         except (KeyError, TypeError, ValueError, AttributeError, FilterError):
             continue  # One malformed/contradictory record must not become a candidate.
-    return sorted(result, key=lambda row: (-row['score'], row['file_id']))
+    return sorted(result, key=lambda row: (0 if row['hash_match'] else 1, -row['score'], row['file_id']))
 
 
 def safe_url(value, hosts):
@@ -256,9 +263,14 @@ class Client:
             raise FilterError('Invalid subtitle authentication response')
         self.host, self.token = host, token
 
-    def search(self, expected, language, release):
-        params = search_parameters(expected, language)
+    def search(self, expected, language, release, moviehash=None):
         self.login()
+        if moviehash:
+            params = search_parameters(expected, language, moviehash=moviehash)
+            rows = candidates(self.api('GET', 'subtitles', params=params), expected, language, release)
+            if rows:
+                return rows
+        params = search_parameters(expected, language)
         return candidates(self.api('GET', 'subtitles', params=params), expected, language, release)
 
     def download(self, candidate, words):
@@ -279,6 +291,7 @@ class Client:
                 parsed = subtitle_mutes(text, words)
                 parsed['metadata'].update(candidate['metadata'])
                 parsed['metadata']['fingerprint'] = hashlib.sha256(body).hexdigest()
+                parsed['raw_text'] = text
                 parsed['source'] = 'OpenSubtitles word silencing'
                 return parsed
             if not redirect or attempt == 2:
@@ -287,7 +300,7 @@ class Client:
         raise FilterError('Subtitle download failed')
 
 
-def retrieve(player, stream_url, control):
+def retrieve(player, stream_url, control, stream_info=None):
     """Kodi UI boundary. Playback remains stopped until existing filter review."""
     meta = getattr(player, 'meta', None)
     episode_imdb = meta.get('episode_imdb', '') if isinstance(meta, dict) else ''
@@ -298,20 +311,24 @@ def retrieve(player, stream_url, control):
     if not str(words or '').strip():
         raise FilterError('Configure the words to silence before downloading subtitles')
     release = unquote(os.path.basename(urlsplit(stream_url.split('|', 1)[0]).path))[:250]
+    moviehash = stream_info.get('moviehash') if isinstance(stream_info, dict) else None
     progress = control.progressDialog
     client = Client(control.setting('family.subtitle_api_key'), control.setting('opensubsusername'),
                     control.setting('opensubspassword'), control.getUmbrellaVersion(),
                     cancelled=lambda: control.monitor.abortRequested() or progress.iscanceled(),
                     wait=control.monitor.waitForAbort)
     try:
-        progress.create('Family subtitle lookup', 'Searching OpenSubtitles for this title and language...')
+        progress.create('Family subtitle lookup',
+                        'Searching OpenSubtitles (file hash + title)...' if moviehash
+                        else 'Searching OpenSubtitles for this title and language...')
         try:
-            rows = client.search(expected, language, release)
+            rows = client.search(expected, language, release, moviehash=moviehash) if moviehash else client.search(expected, language, release)
         finally:
             progress.close()
         if not rows:
             raise FilterError('No eligible subtitles found on the first results page. Choose a local matching SRT/VTT file.')
-        labels = ['%s | %s | %s' % (language, row['metadata']['edition'], row['metadata']['filename']) for row in rows]
+        labels = ['%s%s | %s | %s' % ('[HASH MATCH] ' if row.get('hash_match') else '',
+                  language, row['metadata']['edition'], row['metadata']['filename']) for row in rows]
         selected = control.dialog.select('Choose subtitle edition - timing UNVERIFIED', labels)
         if type(selected) is not int or selected < 0 or selected >= len(rows):
             raise SubtitleCancelled('Subtitle selection cancelled; playback was not started')

@@ -15,9 +15,9 @@ from resources.lib.modules import control
 from resources.lib.modules.family_filters import (CATEGORIES, MAX_BYTES, FilterError, PlaybackFilter,
                                                   compile_timeline, merge_timelines, number, parse_file,
                                                   skip_target, subtitle_mutes, subtitle_vocabulary)
-from resources.lib.modules.family_filter_timing import (alignment_offset, episode_number, forget_timing,
-    read_timing, save_timing, timing_key, validate_identity)
-from resources.lib.modules.family_filter_audit import AuditModel, audit_rows
+from resources.lib.modules.family_filter_timing import (alignment_offset, episode_number, forget_alignment,
+    forget_timing, read_alignment, read_timing, save_alignment, save_timing, timing_key, validate_identity)
+from resources.lib.modules.family_filter_audit import AuditModel, audit_rows, clock
 
 HEADING = 'Umbrella Family - Filters (beta)'
 OWNER = 'umbrella.family.owner'
@@ -61,13 +61,13 @@ def read_file(filename):
         handle.close()
 
 
-def load_subtitles(player=None, url=None):
+def load_subtitles(player=None, url=None, stream_info=None):
     if control.setting('family.subtitle_source') == '1':
         from resources.lib.modules.family_filter_subtitles import retrieve, SubtitleCancelled
         try:
             if player is None or not url:
                 raise FilterError('Title and source metadata are required for online subtitles')
-            return retrieve(player, url, control)
+            return retrieve(player, url, control, stream_info=stream_info) if stream_info else retrieve(player, url, control)
         except SubtitleCancelled:
             raise
         except FilterError as error:
@@ -77,8 +77,10 @@ def load_subtitles(player=None, url=None):
                                            defaultt=control.setting('family.folder'))
     if not filename:
         raise FilterError('No subtitles selected; playback was not started')
-    result = subtitle_mutes(read_file(filename), control.setting('family.words'))
+    raw_text = read_file(filename)
+    result = subtitle_mutes(raw_text, control.setting('family.words'))
     result['metadata']['filename'] = os.path.basename(filename)
+    result['raw_text'] = raw_text
     return result
 
 
@@ -98,20 +100,69 @@ def adjust_offset(label, current):
 
 def align_reference(reference):
     from resources.lib.modules.family_filter_reference import show_reference
+    from resources.lib.modules.family_filter_sync import fit_affine_landmarks
     if not reference or 'time' not in reference:
         raise FilterError('This file has no reference timestamp')
     show_reference(reference)
     actual = control.dialog.input('Matching moment in YOUR video (seconds or HH:MM:SS)')
     if not actual:
         raise FilterError('Alignment cancelled; playback was not started')
-    second_reference = second_actual = None
     if control.dialog.yesno(HEADING, 'Do you have another known reference timestamp and its matching time in your video? '
-                            'Use a later point to check drift. Do not guess.'):
+                            'Use a later point to check drift or PAL/24fps speed differences. Do not guess.'):
         second_reference = control.dialog.input('Second moment in the FILTER reference timeline')
         second_actual = control.dialog.input('Same second moment in YOUR video')
         if not second_reference or not second_actual:
             raise FilterError('Second landmark check cancelled')
-    return alignment_offset(reference['time'], actual, second_reference, second_actual)
+        fitted = fit_affine_landmarks(reference['time'], actual, second_reference, second_actual)
+        if fitted['time_map']:
+            return fitted['offset'], fitted['time_map'], fitted['label']
+        return fitted['offset']
+    return alignment_offset(reference['time'], actual)
+
+
+def align_filter_with_subtitles(player, url, stream_info=None, existing_target_srt=None):
+    """Align any scene filter across versions/editions using source & target SRT/VTT files."""
+    from resources.lib.modules.family_filter_sync import align_subtitles
+    src_file = control.dialog.browseSingle(
+        1, 'Choose subtitle matching the FILTER edition (SRT / VTT)', 'files', '.srt|.vtt',
+        defaultt=control.setting('family.folder'))
+    if not src_file:
+        raise FilterError('Subtitle alignment cancelled')
+    src_text = read_file(src_file)
+    dst_text = None
+    if existing_target_srt:
+        if control.dialog.yesno(HEADING, 'Use the subtitles already loaded for this stream as the target timeline?'):
+            dst_text = existing_target_srt
+    if dst_text is None:
+        use_online = (control.setting('family.subtitle_source') == '1' and
+                      control.dialog.yesno(HEADING, 'Search OpenSubtitles for the stream\'s matching subtitles?',
+                                           nolabel='Choose local file', yeslabel='Search OpenSubtitles'))
+        if use_online:
+            loaded = load_subtitles(player, url, stream_info=stream_info)
+            dst_text = loaded.get('raw_text')
+        if not dst_text:
+            dst_file = control.dialog.browseSingle(
+                1, 'Choose subtitle matching YOUR stream (SRT / VTT)', 'files', '.srt|.vtt',
+                defaultt=control.setting('family.folder'))
+            if not dst_file:
+                raise FilterError('Subtitle alignment cancelled')
+            dst_text = read_file(dst_file)
+    return align_subtitles(src_text, dst_text)
+
+
+def choose_fps_conversion(stream_info=None):
+    """Offer standard cinema/PAL framerate conversion presets."""
+    from resources.lib.modules.family_filter_sync import STANDARD_FPS_RATIOS
+    detected = stream_info.get('fps') if isinstance(stream_info, dict) else None
+    header = ('Framerate conversion (stream detected: %.3f fps)' % detected) if detected else 'Framerate conversion'
+    labels = [label for label, _ in STANDARD_FPS_RATIOS]
+    choice = control.dialog.select(header, labels)
+    if not isinstance(choice, int) or choice < 0 or choice >= len(STANDARD_FPS_RATIOS):
+        raise FilterError('Framerate conversion cancelled')
+    label, ratio = STANDARD_FPS_RATIOS[choice]
+    if ratio == 1.0:
+        return None, 'No framerate conversion (1:1)'
+    return {'mode': 'affine', 'scale': ratio, 'offset': 0.0}, 'Framerate conversion: ' + label
 
 
 def provider_choices(player, clean_state, video_state, audit=False):
@@ -246,6 +297,10 @@ def prepare(player, url):
                     return None
                 continue
             break
+    stream_info = None
+    if control.setting('family.stream_probe') == 'true':
+        from resources.lib.modules.family_filter_sync import probe_stream
+        stream_info = probe_stream(url)
     choice = 1 if provider == 'subtitles' else 0
     if provider in ('import', 'videoskip'):
         filename = control.dialog.browseSingle(1, 'Choose a filter for ' + player.name, 'files',
@@ -259,7 +314,7 @@ def prepare(player, url):
         from resources.lib.modules.family_filter_videoskip import browse
         data = browse(player)
     elif provider == 'subtitles':
-        data = load_subtitles(player, url)
+        data = load_subtitles(player, url, stream_info=stream_info)
     elif provider == 'cleanstream':
         from resources.lib.modules.family_filter_provider import fetch_cleanstream
         xbmcvfs.mkdirs(control.dataPath)
@@ -292,7 +347,7 @@ def prepare(player, url):
     scene_offset = parse_offset(control.setting('family.scene_offset') or '0', 'Scene offset') if choice != 1 else 0
     subtitles = data if choice == 1 else None
     if choice != 1 and control.setting('family.subtitles') == 'true':
-        subtitles = load_subtitles(player, url)
+        subtitles = load_subtitles(player, url, stream_info=stream_info)
         validate_identity(player.media_type, player.imdb, season, episode, subtitles['metadata'],
                           subtitles['metadata'].get('filename', ''), episode_imdb)
         if is_episode and not control.dialog.yesno(HEADING,
@@ -305,21 +360,47 @@ def prepare(player, url):
     defaults = (scene_offset, subtitle_offset)
     remember = control.setting('family.remember_timing') == 'true'
     cache_path = os.path.join(control.dataPath, 'family_filters.db')
-    key = timing_key(url, [player.media_type, player.imdb, player.name, season, episode], data, subtitles)
-    saved = read_timing(cache_path, key) if remember else None
-    if saved:
-        scene_offset, subtitle_offset = saved
-    timing_status = 'Saved offsets - alignment unverified' if saved else 'Unchecked'
+    identity_tuple = [player.media_type, player.imdb, player.name, season, episode]
+    key = timing_key(url, identity_tuple, data, subtitles)
+    media_key = (timing_key(url, identity_tuple, data, subtitles, media_fingerprint=stream_info['fingerprint'])
+                 if stream_info and stream_info.get('fingerprint') else None)
+    scene_time_map = None
+    alignment_warnings = []
+    saved = None
+    saved_alignment = None
+    if remember:
+        for candidate_key in [k for k in (media_key, key) if k]:
+            saved_alignment = read_alignment(cache_path, candidate_key)
+            if saved_alignment:
+                scene_offset = saved_alignment['scene']
+                subtitle_offset = saved_alignment['subtitle']
+                scene_time_map = saved_alignment.get('time_map')
+                saved = (scene_offset, subtitle_offset)
+                break
+        if saved is None:
+            for candidate_key in [k for k in (media_key, key) if k]:
+                saved = read_timing(cache_path, candidate_key)
+                if saved:
+                    scene_offset, subtitle_offset = saved
+                    break
+    if saved_alignment and saved_alignment.get('status'):
+        timing_status = 'Saved alignment (' + saved_alignment['status'] + ')'
+    elif saved:
+        timing_status = 'Saved offsets - alignment unverified'
+    else:
+        timing_status = 'Unchecked'
     while True:
         offset = subtitle_offset if choice == 1 else scene_offset
+        active_map = None if choice == 1 else scene_time_map
         timeline = compile_timeline(data, {'language': 1} if choice == 1 else thresholds,
-                                    offset, padding, True if choice == 1 else mute, allow_empty=bool(audit))
+                                    offset, padding, True if choice == 1 else mute, allow_empty=bool(audit),
+                                    time_map=active_map)
         if choice != 1 and subtitles is not None and subtitles['segments']:
             # Explicit word matches always silence, independent of scene-category settings.
             subtitle_timeline = compile_timeline(subtitles, offset=subtitle_offset, padding=padding, mute=True)
             timeline = merge_timelines(timeline, subtitle_timeline)
         rows = audit_rows(data, {'language': 1} if choice == 1 else thresholds,
-                          offset, padding, True if choice == 1 else mute)
+                          offset, padding, True if choice == 1 else mute, time_map=active_map)
         if choice != 1 and subtitles is not None:
             rows.extend(audit_rows(subtitles, offset=subtitle_offset, padding=padding, mute=True))
         if audit and not rows:
@@ -329,13 +410,32 @@ def prepare(player, url):
                    'Filter edition: ' + str(metadata.get('edition', 'Not supplied')),
                    'Author: ' + str(metadata.get('author', 'Not supplied')),
                    'Coverage notes: ' + str(metadata.get('description') or metadata.get('notes') or 'Not supplied'),
-                   'Timing status: ' + timing_status,
+                   'Timing status: ' + timing_status]
+        if stream_info:
+            probe_parts = [stream_info.get('container', 'stream').upper()]
+            if stream_info.get('fps'):
+                probe_parts.append('%.3f fps' % stream_info['fps'])
+            if stream_info.get('duration'):
+                probe_parts.append('Duration ' + clock(stream_info['duration']))
+            if stream_info.get('moviehash'):
+                probe_parts.append('Hash ' + stream_info['moviehash'][:8] + '...')
+            summary.append('Stream probe: ' + ' | '.join(probe_parts))
+        if active_map:
+            if active_map.get('mode') == 'affine':
+                summary.append('Time warp: affine scale=%.6f, base offset=%+.2fs' % (
+                    active_map.get('scale', 1.0), active_map.get('offset', 0.0)))
+            elif active_map.get('mode') == 'piecewise':
+                summary.append('Time warp: piecewise across %d dialogue knots (base scale=%.6f)' % (
+                    len(active_map.get('anchors') or []), active_map.get('scale', 1.0)))
+        for warning in alignment_warnings:
+            summary.append(warning)
+        summary.extend([
                    'Categories represented: ' + ', '.join(sorted({row['category'] for row in data['segments']})),
                    'Category presence is not proof of complete coverage.',
                    'Padding: %.2fs' % padding,
                    'Edition and timestamp accuracy are not automatically verified.',
                    ('PARENT AUDIT: all content plays UNFILTERED. Ranges below are predictions only.' if audit else
-                    'All listed ranges below will be applied. Muted ranges also hide subtitles.')]
+                    'All listed ranges below will be applied. Muted ranges also hide subtitles.')])
         if audit:
             summary += ['Audit view: ' + audit, '%d supplied markers; no new content detection.' % len(rows),
                         'Current settings are snapshotted for this playback. Disabled categories remain visible in All marked content.',
@@ -357,6 +457,8 @@ def prepare(player, url):
                             'Subtitle file: ' + str(submeta.get('filename', 'Not supplied')),
                             'Subtitle edition: ' + str(submeta.get('edition', 'Not supplied')),
                             'Subtitle language: ' + str(submeta.get('language', 'Not supplied'))])
+            if submeta.get('moviehash_match'):
+                summary.append('Subtitle file hash: MATCHED this exact stream binary.')
             if 'cue_count' in submeta:
                 summary.append('Subtitle review: %d configured terms | %d distinct matches | %d / %d cues matched.' %
                                (submeta['word_count'], submeta['matched_term_count'], len(subtitles['segments']), submeta['cue_count']))
@@ -373,37 +475,76 @@ def prepare(player, url):
              'This beta can briefly expose content during startup or seeking and is not a guaranteed child-safety control.'),
             customlabel='Adjust timing', nolabel='Cancel', yeslabel='Start unfiltered audit' if audit else 'Use filters')
         if decision == 1:
-            alignment = dict(reference=metadata.get('reference'), cache_path=cache_path, key=key,
-                             scene_offset=scene_offset, subtitle_offset=subtitle_offset, data=data, padding=padding)
+            alignment = dict(reference=metadata.get('reference'), cache_path=cache_path, key=key, media_key=media_key,
+                             scene_offset=scene_offset, subtitle_offset=subtitle_offset, data=data, padding=padding,
+                             time_map=active_map)
             if audit:
                 return SwitchableSession(player, timeline, path, rows, audit, alignment, '\n'.join(summary))
             if remember:
                 xbmcvfs.mkdirs(control.dataPath)
-                if not save_timing(cache_path, key, scene_offset, subtitle_offset):
+                saved_ok = save_timing(cache_path, key, scene_offset, subtitle_offset)
+                if media_key:
+                    save_alignment(cache_path, media_key, scene_offset, subtitle_offset, active_map, timing_status)
+                if active_map:
+                    save_alignment(cache_path, key, scene_offset, subtitle_offset, active_map, timing_status)
+                if not saved_ok:
                     control.dialog.ok(HEADING, 'Filters are ready, but timing could not be saved. It will need checking again next time.')
             return SwitchableSession(player, timeline, path, rows, None, alignment, '\n'.join(summary))
         if decision != 2:
             raise FilterError('Filter review cancelled; playback was not started')
         # Never overwrite global defaults. Re-review every adjusted timeline.
-        if metadata.get('reference') or saved:
-            actions = ['Enter offsets manually']
+        if metadata.get('reference') or saved or scene_time_map or choice != 1:
+            tool_actions = [('manual', 'Enter offsets manually')]
             if metadata.get('reference'):
-                actions.append('View reference and calculate offset from a measured timestamp')
-            if saved:
-                actions.append('Forget this saved timing and use defaults')
-            action = control.dialog.select('Timing tools', actions)
-            if action < 0:
+                tool_actions.append(('reference', 'View reference and calculate offset / FPS from measured landmark(s)'))
+            if saved or scene_time_map:
+                tool_actions.append(('forget', 'Forget saved timing / alignment and use defaults'))
+            if choice != 1:
+                tool_actions.append(('sub_align', 'Align filter across versions using subtitles (offset + FPS + cut check)'))
+                fps_hint = (' (stream: %.3f fps)' % stream_info['fps']) if (stream_info and stream_info.get('fps')) else ''
+                tool_actions.append(('fps', 'Apply framerate conversion (23.976 / 24 / 25 fps)' + fps_hint))
+            action = control.dialog.select('Timing tools', [label for _, label in tool_actions])
+            if not isinstance(action, int) or action < 0 or action >= len(tool_actions):
                 raise FilterError('Timing adjustment cancelled')
-            if metadata.get('reference') and action == 1:
-                scene_offset = align_reference(metadata['reference'])
-                timing_status = 'Manually aligned reference - not full-video verification'
+            chosen = tool_actions[action][0]
+            if chosen == 'reference':
+                result = align_reference(metadata['reference'])
+                if isinstance(result, tuple):
+                    scene_offset, scene_time_map, timing_status = result
+                else:
+                    scene_offset = result
+                    scene_time_map = None
+                    timing_status = 'Manually aligned reference - not full-video verification'
+                alignment_warnings = []
                 continue
-            if saved and action == len(actions) - 1:
+            if chosen == 'forget':
                 if not forget_timing(cache_path, key):
                     raise FilterError('Could not forget the saved timing')
+                forget_alignment(cache_path, key)
+                if media_key:
+                    forget_timing(cache_path, media_key)
+                    forget_alignment(cache_path, media_key)
                 scene_offset, subtitle_offset = defaults
-                saved, remember = None, False
+                scene_time_map = None
+                alignment_warnings = []
+                saved, saved_alignment, remember = None, None, False
                 timing_status = 'Unchecked'
+                continue
+            if chosen == 'sub_align':
+                existing_srt = subtitles.get('raw_text') if isinstance(subtitles, dict) else None
+                report = align_filter_with_subtitles(player, url, stream_info=stream_info, existing_target_srt=existing_srt)
+                scene_time_map = report['time_map']
+                scene_offset = 0.0
+                timing_status = report['summary']
+                alignment_warnings = [
+                    'WARNING - UNREVIEWED EXTRA FOOTAGE: ~%.0fs added in your stream near %s-%s not in filter edition.' %
+                    (delta, clock(g_start), clock(g_end))
+                    for g_start, g_end, delta in report.get('unreviewed_gaps', [])
+                ]
+                continue
+            if chosen == 'fps':
+                scene_time_map, timing_status = choose_fps_conversion(stream_info)
+                alignment_warnings = []
                 continue
         if choice != 1:
             scene_offset = adjust_offset('Scene offset', scene_offset)
@@ -892,6 +1033,9 @@ class AuditSession(Session):
                 return
             if not save_timing(self.alignment['cache_path'], self.alignment['key'], offset, self.alignment['subtitle_offset']):
                 raise FilterError('Could not save the proposed timing')
+            if self.alignment.get('media_key'):
+                save_alignment(self.alignment['cache_path'], self.alignment['media_key'], offset,
+                               self.alignment['subtitle_offset'], self.alignment.get('time_map'), 'Manually marked reference')
             _save_setting('family.remember_timing', 'true')
             control.dialog.ok('Manual timing saved', 'Restart the same source and audit the result, including a later scene. '
                               'This is a parent-selected offset, not verified synchronization.')
@@ -915,7 +1059,7 @@ class AuditSession(Session):
             self.engine.alignment_status = message
         try:
             result = scan(self.player, self.alignment['reference'], self.alignment['scene_offset'], check, wait,
-                          xbmc.RenderCapture, lambda: xbmc.getCondVisibility('Player.Paused'), progress)
+                          xbmc.RenderCapture, lambda: xbmc.getCondVisibility('Player.Paused'), progress, expand=True)
             check()
             proposed = audit_rows(self.alignment['data'], offset=result['offset'], padding=self.alignment['padding'])
             if any(row['end'] > self.player.getTotalTime() for row in proposed):
@@ -953,6 +1097,9 @@ class AuditSession(Session):
                 return
             if not save_timing(self.alignment['cache_path'], self.alignment['key'], result['offset'], self.alignment['subtitle_offset']):
                 raise FilterError('Could not save the proposed timing')
+            if self.alignment.get('media_key'):
+                save_alignment(self.alignment['cache_path'], self.alignment['media_key'], result['offset'],
+                               self.alignment['subtitle_offset'], self.alignment.get('time_map'), 'Auto-aligned reference')
             _save_setting('family.remember_timing', 'true')
             control.dialog.ok('Timing proposal saved', 'Restart the same source and review/audit before family use. '
                               'A changed signed stream URL will not reuse this proposal. Global timing defaults were not changed.')

@@ -1249,7 +1249,7 @@ class KodiIntegration(unittest.TestCase):
 
     def test_combined_override_adjusts_both_offsets_without_reloading(self):
         self.values['family.subtitles'] = 'true'
-        self.control.dialog.select.return_value = 2
+        self.control.dialog.select.side_effect = [2, 0]
         self.control.dialog.yesnocustom.side_effect = [2, 1]
         self.control.dialog.input.side_effect = ['2', '-1']
         handle = self.import_file('movie.srt', '1\n00:00:05,000 --> 00:00:07,000\nDamn!')
@@ -1508,7 +1508,7 @@ class Packaging(unittest.TestCase):
                  ('family_filters', 'family_filter_provider', 'family_filter_kodi', 'family_filter_status',
                   'family_filter_timing', 'family_filter_reference', 'family_filter_audit', 'family_filter_audit_ui', 'family_filter_playback_ui',
                   'family_filter_videoskip', 'family_filter_alignment', 'family_filter_subtitles', 'family_filter_discovery',
-                  'player', 'router', 'settings_backup')]
+                  'family_filter_sync', 'player', 'router', 'settings_backup')]
         paths += ['resources/lib/windows/' + name + '.py' for name in ('source_results', 'uncached_results')]
         paths += ['resources/skins/Default/1080i/' + name + '.xml' for name in ('source_results', 'uncached_results')]
         paths += ['resources/settings.xml', 'resources/language/resource.language.en_gb/strings.po']

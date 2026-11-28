@@ -311,7 +311,38 @@ def rule_action(row, thresholds=None, mute=False):
     return row['action'] if mute else 'skip'
 
 
-def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False, allow_empty=False):
+def map_time(seconds, time_map=None):
+    """Map a source filter timestamp into the target playback timeline."""
+    t = number(seconds)
+    if not time_map:
+        return t
+    mode = time_map.get('mode')
+    if mode == 'affine':
+        scale = number(time_map.get('scale', 1.0), 0.85, 1.15)
+        offset = number(time_map.get('offset', 0.0), -3600, 3600)
+        return scale * t + offset
+    if mode == 'piecewise':
+        anchors = time_map.get('anchors') or []
+        if len(anchors) < 2:
+            raise FilterError('Piecewise timing map requires at least two anchors')
+        scale = number(time_map.get('scale', 1.0), 0.85, 1.15)
+        s0, d0 = number(anchors[0][0]), number(anchors[0][1], -3600, MAX_SECONDS)
+        if t <= s0:
+            return d0 + (t - s0) * scale
+        prev_s, prev_d = s0, d0
+        for raw_s, raw_d in anchors[1:]:
+            cur_s, cur_d = number(raw_s), number(raw_d, -3600, MAX_SECONDS)
+            if cur_s <= prev_s or cur_d <= prev_d:
+                raise FilterError('Piecewise timing anchors must be strictly increasing')
+            if t <= cur_s:
+                frac = (t - prev_s) / (cur_s - prev_s)
+                return prev_d + frac * (cur_d - prev_d)
+            prev_s, prev_d = cur_s, cur_d
+        return prev_d + (t - prev_s) * scale
+    raise FilterError('Unsupported timing map mode')
+
+
+def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False, allow_empty=False, time_map=None):
     offset, padding = number(offset, -3600, 3600), number(padding, 0, 10)
     thresholds = thresholds or {}
     actions = {'skip': [], 'mute': []}
@@ -319,7 +350,11 @@ def compile_timeline(data, thresholds=None, offset=0, padding=0.5, mute=False, a
         action = rule_action(row, thresholds, mute)
         if action is None:
             continue
-        start, end = row['start'] + offset - padding, row['end'] + offset + padding
+        mapped_start = map_time(row['start'], time_map)
+        mapped_end = map_time(row['end'], time_map)
+        if mapped_end <= mapped_start:
+            raise FilterError('Timing map collapsed a filter segment')
+        start, end = mapped_start + offset - padding, mapped_end + offset + padding
         if end <= 0:
             raise FilterError('Timing adjustment moves a filter before the video')
         actions[action].append((max(0, start), number(end)))

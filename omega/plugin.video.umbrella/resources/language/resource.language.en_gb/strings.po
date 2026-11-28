@@ -6612,3 +6612,11 @@ msgstr ""
 msgctxt "#40964"
 msgid "A separately configured application API key; the upstream Umbrella shared key is not used by Family downloads. Requires API access plus your OpenSubtitles username/password in the Subtitles category. Keys are local credentials, not encrypted by Kodi; never share settings files. Exported only with explicit OpenSubtitles account consent."
 msgstr ""
+
+msgctxt "#40965"
+msgid "Probe stream headers for FPS, duration & file hash"
+msgstr ""
+
+msgctxt "#40966"
+msgid "Reads two small byte ranges (first/last 128 KiB) from the selected HTTP(S) stream before playback to detect exact duration, framerate (23.976/24/25 fps), and OpenSubtitles file hash for more accurate subtitle matching and URL-rotation-proof timing recall. Never sends stream URLs or credentials to third parties."
+msgstr ""

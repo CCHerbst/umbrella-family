@@ -35,6 +35,43 @@ def reference_picture(reference):
         raise FilterError('The reference image could not be decoded safely')
 
 
+def trim_letterbox(image, threshold=16):
+    """Crop uniform dark letterbox/pillarbox bars if active picture remains >= 50%."""
+    gray = image.convert('L')
+    w, h = gray.size
+    if w < 16 or h < 16:
+        return image, False
+    pixels = list(getattr(gray, 'get_flattened_data', gray.getdata)())
+    top = 0
+    while top < h // 4:
+        row = pixels[top * w:(top + 1) * w]
+        if sum(row) / float(w) > threshold:
+            break
+        top += 1
+    bottom = h
+    while bottom > h - h // 4:
+        row = pixels[(bottom - 1) * w:bottom * w]
+        if sum(row) / float(w) > threshold:
+            break
+        bottom -= 1
+    left = 0
+    while left < w // 4:
+        col_sum = sum(pixels[y * w + left] for y in range(top, bottom))
+        if col_sum / float(max(1, bottom - top)) > threshold:
+            break
+        left += 1
+    right = w
+    while right > w - w // 4:
+        col_sum = sum(pixels[y * w + right - 1] for y in range(top, bottom))
+        if col_sum / float(max(1, bottom - top)) > threshold:
+            break
+        right -= 1
+    cropped = (top > 0 or bottom < h or left > 0 or right < w)
+    if cropped and (right - left) >= w * 0.5 and (bottom - top) >= h * 0.5:
+        return image.crop((left, top, right, bottom)), True
+    return image, False
+
+
 def signature(image):
     Image = image_module()
     small = image.convert('RGB').resize((64, 36), getattr(Image, 'Resampling', Image).BILINEAR)
@@ -78,23 +115,36 @@ def choose_match(samples, start, end):
     return best[0]
 
 
-def scan(player, reference, approximate_offset, check, wait, capture_factory, paused, progress):
+def scan(player, reference, approximate_offset, check, wait, capture_factory, paused, progress, window=10, expand=False):
     """Explicit adult setup: seek/play a bounded region. Host owns stopping it.
 
     check() raises on cancellation/ownership changes; wait() is interruptible.
     No audio/subtitle commands, network, configuration changes or file writes.
     """
+    if expand:
+        return wide_scan(player, reference, approximate_offset, check, wait, capture_factory, paused, progress)
     picture = reference_picture(reference)
-    expected = signature(picture)
+    trimmed_ref, ref_letterboxed = trim_letterbox(picture)
+    raw_aspect = picture.width / float(picture.height)
+    trim_aspect = trimmed_ref.width / float(trimmed_ref.height)
+    expected_raw = signature(picture)
+    expected_trim = signature(trimmed_ref) if ref_letterboxed else expected_raw
     target = number(number(reference['time']) + number(approximate_offset, -3600, 3600))
+    window = number(window, 3, 60)
     check()
     duration = number(player.getTotalTime(), minimum=1)
-    start, end = max(0, target - 10), min(duration - 0.25, target + 10)
+    start, end = max(0, target - window), min(duration - 0.25, target + window)
     if end - start < 3:
         raise FilterError('Reference is too close to the video boundary')
     capture = capture_factory()
     aspect = number(capture.getAspectRatio(), minimum=0.3, maximum=4)
-    if abs(aspect / (picture.width / picture.height) - 1) > 0.05:
+    use_trimmed = False
+    if abs(aspect / raw_aspect - 1) <= 0.05:
+        expected = expected_raw
+    elif ref_letterboxed and abs(aspect / trim_aspect - 1) <= 0.08:
+        expected = expected_trim
+        use_trimmed = True
+    else:
         raise FilterError('Reference and video aspect ratios differ; use manual alignment')
     width, height = 160, max(40, min(320, int(160 / aspect)))
     Image = image_module()
@@ -103,7 +153,7 @@ def scan(player, reference, approximate_offset, check, wait, capture_factory, pa
     if paused():
         check()
         player.pause()  # Explicitly authorized scan needs forward playback.
-    deadline = time.monotonic() + 45
+    deadline = time.monotonic() + max(45, window * 3 + 15)
     seek_deadline = time.monotonic() + 6
     while True:
         check()
@@ -119,6 +169,7 @@ def scan(player, reference, approximate_offset, check, wait, capture_factory, pa
     samples, pictures, last_position = [], {}, -1
     best_score = float('inf')
     last_raw, distinct, bad = None, 0, 0
+    max_samples = max(400, int(window * 35))
     while True:
         check()
         if time.monotonic() > deadline:
@@ -144,12 +195,13 @@ def scan(player, reference, approximate_offset, check, wait, capture_factory, pa
         if last_position >= 0 and position - last_position > 0.5:
             raise FilterError('Playback jumped during the alignment scan')
         image = Image.frombytes('RGBA', (width, height), raw, 'raw', 'BGRA').convert('RGB')
+        eval_image = trim_letterbox(image)[0] if use_trimmed else image
         try:
-            score = distance(expected, signature(image))
+            score = distance(expected, signature(eval_image))
         except FilterError:
             score = (10, 10)  # A black frame is never a successful match.
         samples.append((position, score[0], score[1]))
-        if len(samples) > 400:
+        if len(samples) > max_samples:
             raise FilterError('Alignment scan exceeded its frame budget')
         if score[0] + score[1] < best_score:
             best_score = score[0] + score[1]
@@ -165,8 +217,59 @@ def scan(player, reference, approximate_offset, check, wait, capture_factory, pa
     offset = number(actual - reference['time'], -3600, 3600)
     # Only two small images in a temporary parent preview; never upload frames.
     comparison = Image.new('RGB', (640, 180))
-    comparison.paste(picture.resize((320, 180)), (0, 0))
+    comparison.paste((trimmed_ref if use_trimmed else picture).resize((320, 180)), (0, 0))
     comparison.paste(pictures[actual].resize((320, 180)), (320, 0))
     output = BytesIO()
     comparison.save(output, format='PNG')
     return dict(offset=offset, actual=actual, preview='data:image/png;base64,' + base64.b64encode(output.getvalue()).decode('ascii'))
+
+
+def wide_scan(player, reference, approximate_offset, check, wait, capture_factory, paused, progress, radius=60):
+    """Coarse-to-fine scan across +/-radius seconds for larger intro/bumper shifts."""
+    try:
+        return scan(player, reference, approximate_offset, check, wait, capture_factory, paused, progress, window=10)
+    except FilterError as first_error:
+        msg = str(first_error)
+        if not any(hint in msg for hint in ('boundary', 'No sufficiently close')):
+            raise
+    picture = reference_picture(reference)
+    trimmed_ref, ref_letterboxed = trim_letterbox(picture)
+    capture = capture_factory()
+    aspect = number(capture.getAspectRatio(), minimum=0.3, maximum=4)
+    raw_aspect = picture.width / float(picture.height)
+    use_trimmed = ref_letterboxed and abs(aspect / raw_aspect - 1) > 0.05
+    expected = signature(trimmed_ref if use_trimmed else picture)
+    duration = number(player.getTotalTime(), minimum=1)
+    target = number(number(reference['time']) + number(approximate_offset, -3600, 3600))
+    radius = number(radius, 15, 180)
+    width, height = 160, max(40, min(320, int(160 / aspect)))
+    Image = image_module()
+    best_pos, best_score = None, float('inf')
+    step = 2.0
+    pos = max(0.0, target - radius)
+    stop = min(duration - 1.0, target + radius)
+    total_steps = max(1, int((stop - pos) / step) + 1)
+    idx = 0
+    while pos <= stop:
+        check()
+        idx += 1
+        progress('Coarse reference search (%ds): %d%% (unfiltered)' % (int(radius), min(100, int(100 * idx / total_steps))))
+        player.seekTime(pos)
+        wait(0.25)
+        capture.capture(width, height)
+        raw = bytes(capture.getImage(200))
+        if len(raw) == width * height * 4:
+            image = Image.frombytes('RGBA', (width, height), raw, 'raw', 'BGRA').convert('RGB')
+            eval_img = trim_letterbox(image)[0] if use_trimmed else image
+            try:
+                s, c = distance(expected, signature(eval_img))
+                if s + c < best_score:
+                    best_score = s + c
+                    best_pos = number(player.getTime())
+            except FilterError:
+                pass
+        pos += step
+    if best_pos is None or best_score > 0.55:
+        raise FilterError('No reference landmark match found within +/-%ds; use Subtitle Alignment or manual marking' % int(radius))
+    refined_offset = number(best_pos - reference['time'], -3600, 3600)
+    return scan(player, reference, refined_offset, check, wait, capture_factory, paused, progress, window=8)

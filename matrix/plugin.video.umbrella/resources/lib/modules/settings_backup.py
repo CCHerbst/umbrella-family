@@ -104,6 +104,7 @@ family.cleanstream
 family.show_status
 family.preferred
 family.remember_timing
+family.stream_probe
 family.capture_test
 family.server
 family.folder
