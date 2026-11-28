@@ -224,17 +224,27 @@ def auto_align_cleancut(player, url, data, stream_info=None, stream_info_getter=
         is_mkv = (isinstance(stream_info, dict) and stream_info.get('container') == 'mkv') or path_lower.endswith(('.mkv', '.webm'))
         allow_range_extract = (control.setting('family.stream_probe') != 'false') or (isinstance(stream_info, dict) and stream_info.get('container') == 'mkv')
         if not target_srt and allow_range_extract and (is_mkv or not is_mp4) and not _cancelled():
+            mkv_diag = {}
             try:
                 from resources.lib.modules.family_filter_sync import extract_mkv_subtitles
-                mkv_cc = extract_mkv_subtitles(url, language=language, cancelled=_cancelled)
+                mkv_cc = extract_mkv_subtitles(
+                    url, language=language, cancelled=_cancelled, diagnostics=mkv_diag, anchor_srt=anchor_srt)
                 if mkv_cc and mkv_cc.get('srt'):
                     target_srt = mkv_cc['srt']
                     target_source = 'Embedded MKV CC'
                     target_srt_partial = bool(mkv_cc.get('partial', True))
-                    _family_log('Extracted %d embedded MKV subtitle cues (%s/%s) for exact stream alignment' % (
-                        int(mkv_cc.get('cue_count') or 0), mkv_cc.get('language', '?'), mkv_cc.get('codec', '?')))
-            except Exception:
-                pass
+                    _family_log('Extracted %d embedded MKV subtitle cues (%s/%s, direct=%s, guided=%s, pred_off=%s, ok=%s/%s, ms=%s/%s/%s) for exact stream alignment' % (
+                        int(mkv_cc.get('cue_count') or 0), mkv_cc.get('language', '?'), mkv_cc.get('codec', '?'),
+                        mkv_diag.get('direct_cues'), mkv_diag.get('guided', False),
+                        mkv_diag.get('pred_offset', '-'),
+                        mkv_diag.get('http_ok', '?'), mkv_diag.get('direct_tried', '?'),
+                        mkv_diag.get('t_head_ms', '?'), mkv_diag.get('t_cues_ms', '?'), mkv_diag.get('t_sample_ms', '?')))
+                elif mkv_diag:
+                    _family_log('Embedded MKV subtitle extraction skipped (reason=%s, tracks=%s, chosen=%s, cues=%s, direct=%s)' % (
+                        mkv_diag.get('reason', '?'), mkv_diag.get('text_tracks', []),
+                        mkv_diag.get('chosen', '-'), mkv_diag.get('cues_indexed', 0), mkv_diag.get('direct_cues')))
+            except Exception as exc:
+                _family_log('Embedded MKV subtitle extraction error (%s)' % exc)
 
         # 2. Embedded MKV/stream text CC via local ffmpeg or configured Align Server (exact stream timeline)
         if not target_srt and _audio_sync_configured() and not _cancelled():
@@ -859,10 +869,20 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
     else:
         timing_status = 'Unchecked'
 
-    # Automatic Smart Time Alignment for CleanCut when no saved alignment exists yet
+    # Automatic Smart Time Alignment for CleanCut when no verified/manual saved alignment exists yet.
+    # Ignore stale unverified (0.0, 0.0) 'Unchecked' rows from earlier attempts so auto-align can succeed!
+    has_real_saved = bool(
+        (saved_alignment and (
+            saved_alignment.get('time_map') is not None
+            or saved_alignment.get('scene') not in (None, 0, 0.0)
+            or saved_alignment.get('subtitle') not in (None, 0, 0.0)
+            or saved_alignment.get('status') not in ('', None, 'Unchecked')
+        ))
+        or (saved is not None and saved != (0.0, 0.0))
+    )
     auto_target_srt = None
     auto_target_srt_partial = False
-    if (provider == 'custom_server' and saved_alignment is None and saved is None
+    if (provider == 'custom_server' and not has_real_saved
             and not metadata.get('_cleancut_open_timing')):
         auto_result, stream_info = auto_align_cleancut(
             player, url, data, stream_info=stream_info, stream_info_getter=stream_info_getter)
@@ -1027,7 +1047,15 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
                     if not cleancut_cc_cache.get('stream_locked'):
                         cc_off = cc_off + scene_offset
                         if scene_time_map is not None:
-                            cc_tmap = scene_time_map
+                            if (isinstance(cc_tmap, dict) and cc_tmap.get('mode') == 'affine'
+                                    and isinstance(scene_time_map, dict) and scene_time_map.get('mode') == 'affine'):
+                                s1 = float(cc_tmap.get('scale', 1.0))
+                                o1 = float(cc_tmap.get('offset', 0.0))
+                                s2 = float(scene_time_map.get('scale', 1.0))
+                                o2 = float(scene_time_map.get('offset', 0.0))
+                                cc_tmap = {'mode': 'affine', 'scale': s2 * s1, 'offset': s2 * o1 + o2}
+                            else:
+                                cc_tmap = scene_time_map
                     elif scene_offset:
                         cc_off = cc_off + scene_offset
                     sanitized = sanitize_subtitles(
@@ -1129,7 +1157,14 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
             if audit:
                 return SwitchableSession(player, timeline, path, rows, audit, alignment, '\n'.join(summary),
                                          sanitized_cc=sanitized_cc)
-            if remember:
+            should_persist = remember and (
+                provider != 'custom_server'
+                or active_map is not None
+                or manual_adjusted
+                or scene_offset != 0.0
+                or subtitle_offset != 0.0
+            )
+            if should_persist:
                 xbmcvfs.mkdirs(control.dataPath)
                 saved_ok = save_timing(cache_path, key, scene_offset, subtitle_offset)
                 if media_key:

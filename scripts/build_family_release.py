@@ -113,9 +113,9 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: Pure-Python embedded MKV text subtitle extractor (S_TEXT/UTF8 & ASS/SSA over HTTP Range, zero ffmpeg) '
-        'for pinpoint automatic CleanCut alignment on any MKV/4K HEVC cut; tight ±0.30s CleanCut mute padding + '
-        'millisecond-accurate language windows; fixed English audio switch preserving enabled ******* masked CC.' % beta)
+        'Beta %s: Improved pure-Python MKV embedded subtitle extractor (RFC 9559 default-English + BCP-47 + '
+        'direct CueRelativePosition + 4K TrueHD/HEVC cluster scaling) for pinpoint automatic CleanCut alignment '
+        'across any movie cut; retry auto-align on stale unchecked 0s cache; tight ±0.30s CleanCut mute padding.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

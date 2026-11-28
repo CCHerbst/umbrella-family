@@ -611,7 +611,8 @@ def _parse_mkv_text_tracks(buf, start, end):
         stop = min(end, p + size)
         if eid == 0xAE:  # TrackEntry
             tp = p
-            track_num, track_type, codec, lang, name = None, None, '', 'und', ''
+            # RFC 9559 (Matroska spec): omitted Language element defaults to "eng"
+            track_num, track_type, codec, lang, name = None, None, '', 'eng', ''
             flag_default, flag_forced = 1, 0
             comp_algo, comp_settings = None, b''
             for _ in range(128):
@@ -699,6 +700,7 @@ def parse_mkv_subtitle_layout(data):
     duration = None
     seeks = {}
     text_tracks = []
+    tracks_range = None
     while pos < len(data) and steps < 200:
         steps += 1
         eid, pos = _ebml_vint(data, pos, keep_marker=True)
@@ -741,6 +743,8 @@ def parse_mkv_subtitle_layout(data):
                         if 0 < sec <= MAX_SECONDS:
                             duration = sec
                 elif ceid == 0x1654AE6B:  # Tracks
+                    if csize > 0 and sp + csize > len(data):
+                        tracks_range = (sp, csize)
                     text_tracks.extend(_parse_mkv_text_tracks(data, sp, cend))
                 if csize < 0 or sp + csize > seg_end:
                     break
@@ -757,11 +761,16 @@ def parse_mkv_subtitle_layout(data):
         'duration': duration,
         'seeks': seeks,
         'text_tracks': text_tracks,
+        'tracks_range': tracks_range,
     }
 
 
-def parse_mkv_cues(buf, segment_data_pos, timestamp_scale=1000000):
-    """Parse an MKV Cues (0x1C53BB6B) blob into sorted (time_sec, abs_cluster_offset) entries."""
+def parse_mkv_cues(buf, segment_data_pos, timestamp_scale=1000000, target_track=None):
+    """Parse an MKV Cues (0x1C53BB6B) blob into sorted (time_sec, abs_cluster_offset, rel_pos) entries.
+
+    If target_track is given and Cues contains explicit subtitle-track CueTrack entries
+    (common in MKVToolNix muxes), prefers those exact subtitle cue positions!
+    """
     idx = buf.find(b'\x1c\x53\xbb\x6b')
     if idx < 0:
         return []
@@ -770,9 +779,11 @@ def parse_mkv_cues(buf, segment_data_pos, timestamp_scale=1000000):
     if eid != 0x1C53BB6B or size is None:
         return []
     end = len(buf) if size < 0 else min(len(buf), p + size)
-    entries = []
-    seen_pos = set()
-    for _ in range(25000):
+    target_entries = []
+    generic_entries = []
+    seen_target = set()
+    seen_generic = set()
+    for _ in range(40000):
         if p >= end:
             break
         ceid, p = _ebml_vint(buf, p, keep_marker=True)
@@ -782,7 +793,7 @@ def parse_mkv_cues(buf, segment_data_pos, timestamp_scale=1000000):
         if ceid == 0xBB:  # CuePoint
             qp, qend = p, p + csize
             cue_time = None
-            cluster_rel = None
+            track_positions = []
             for _ in range(32):
                 if qp >= qend:
                     break
@@ -792,8 +803,9 @@ def parse_mkv_cues(buf, segment_data_pos, timestamp_scale=1000000):
                     break
                 if qeid == 0xB3 and 1 <= qsize <= 8:
                     cue_time = _ebml_uint(buf[qp:qp + qsize])
-                elif qeid == 0xB7 and cluster_rel is None:  # CueTrackPositions
+                elif qeid == 0xB7:  # CueTrackPositions
                     tp, tend = qp, qp + qsize
+                    ctrack, cpos, crel = None, None, None
                     for _ in range(16):
                         if tp >= tend:
                             break
@@ -801,18 +813,32 @@ def parse_mkv_cues(buf, segment_data_pos, timestamp_scale=1000000):
                         tsize, tp = _ebml_vint(buf, tp, keep_marker=False)
                         if teid is None or tsize is None or tsize < 0 or tp + tsize > tend:
                             break
-                        if teid == 0xF1 and 1 <= tsize <= 8:
-                            cluster_rel = _ebml_uint(buf[tp:tp + tsize])
+                        if teid == 0xF7 and 1 <= tsize <= 4:
+                            ctrack = _ebml_uint(buf[tp:tp + tsize])
+                        elif teid == 0xF1 and 1 <= tsize <= 8:
+                            cpos = _ebml_uint(buf[tp:tp + tsize])
+                        elif teid == 0xF0 and 1 <= tsize <= 8:
+                            crel = _ebml_uint(buf[tp:tp + tsize])
                         tp += tsize
+                    if cpos is not None:
+                        track_positions.append((ctrack, cpos, crel))
                 qp += qsize
-            if cue_time is not None and cluster_rel is not None:
-                abs_off = segment_data_pos + cluster_rel
-                if abs_off not in seen_pos:
-                    seen_pos.add(abs_off)
-                    entries.append((cue_time * timestamp_scale / 1e9, abs_off))
+            if cue_time is not None and track_positions:
+                t_sec = cue_time * timestamp_scale / 1e9
+                for ctrack, cpos, crel in track_positions:
+                    abs_cluster = segment_data_pos + cpos
+                    if target_track is not None and ctrack == target_track:
+                        key = (abs_cluster, crel)
+                        if key not in seen_target:
+                            seen_target.add(key)
+                            target_entries.append((t_sec, abs_cluster, crel))
+                    elif abs_cluster not in seen_generic:
+                        seen_generic.add(abs_cluster)
+                        generic_entries.append((t_sec, abs_cluster, None))
         p += csize
-    entries.sort(key=lambda item: item[0])
-    return entries
+    chosen = target_entries if len(target_entries) >= 8 else generic_entries
+    chosen.sort(key=lambda item: item[0])
+    return chosen
 
 
 def parse_mkv_cluster_subtitles(buf, track_info, timestamp_scale=1000000):
@@ -875,7 +901,7 @@ def parse_mkv_cluster_subtitles(buf, track_info, timestamp_scale=1000000):
         cend = len(buf) if size < 0 else min(len(buf), p + size)
         cluster_ts = None
         cp = p
-        for _ in range(4000):
+        for _ in range(50000):
             if cp >= cend:
                 break
             beid, cp = _ebml_vint(buf, cp, keep_marker=True)
@@ -917,15 +943,115 @@ def parse_mkv_cluster_subtitles(buf, track_info, timestamp_scale=1000000):
     return cues
 
 
-def extract_mkv_subtitles(stream_url, language='en', request=None, timeout=(3.0, 5.5), max_samples=20, cancelled=None):
+def _correlate_mkv_cue_times(anchor_times, direct_sub_cues):
+    """Find best (scale, offset) mapping anchor_times -> direct_sub_cues timestamps via 1D histogram.
+
+    Pure Python using bisect (~15ms, zero HTTP requests). Also computes local third-of-movie offsets
+    so extended/theatrical cuts with mid-movie scene additions are tracked cleanly.
+    Returns (best_scale, global_offset, peak_hits, third_offsets) or None.
+    """
+    if len(anchor_times) < 6 or len(direct_sub_cues) < 10:
+        return None
+    cue_ts = [e[0] for e in direct_sub_cues]
+    # Cap anchors for correlation to 400 evenly spaced points to guarantee <20ms runtime
+    if len(anchor_times) > 400:
+        step = (len(anchor_times) - 1) / 399.0
+        sample_a = [anchor_times[int(round(i * step))] for i in range(400)]
+    else:
+        sample_a = list(anchor_times)
+
+    def _peak_for_subset(sub_anchors, scale, max_shift):
+        bins = {}
+        for a_t in sub_anchors:
+            pred = scale * a_t
+            lo = bisect.bisect_left(cue_ts, pred - max_shift)
+            hi = bisect.bisect_right(cue_ts, pred + max_shift)
+            seen_bins = set()
+            for j in range(lo, hi):
+                d = cue_ts[j] - pred
+                b = int(math.floor(d * 2.0))  # 0.5s bins
+                if b not in seen_bins:
+                    seen_bins.add(b)
+                    bins[b] = bins.get(b, 0) + 1
+        if not bins:
+            return 0, 0.0
+        best_b, best_cnt = 0, 0
+        for b, cnt in bins.items():
+            # Sliding 1.0s window (two adjacent 0.5s bins) prevents bin-edge splitting
+            w = cnt + bins.get(b + 1, 0)
+            if w > best_cnt:
+                best_cnt = w
+                best_b = b
+        center = (best_b + 1.0) * 0.5
+        # Refine exact offset via median of differences within +-0.75s of peak center
+        inliers = []
+        for a_t in sub_anchors:
+            pred = scale * a_t + center
+            idx = bisect.bisect_left(cue_ts, pred)
+            best_d = None
+            for cand in (idx - 1, idx):
+                if 0 <= cand < len(cue_ts):
+                    diff = cue_ts[cand] - scale * a_t
+                    if abs(diff - center) <= 0.75:
+                        if best_d is None or abs(diff - center) < abs(best_d - center):
+                            best_d = diff
+            if best_d is not None:
+                inliers.append(best_d)
+        if not inliers:
+            return 0, 0.0
+        return len(inliers), statistics.median(inliers)
+
+    candidate_scales = (1.0, FILM_FPS / 25.0, 25.0 / FILM_FPS, 1000.0 / 1001.0, 1001.0 / 1000.0)
+    best_scale, best_hits, best_off = 1.0, 0, 0.0
+    for max_shift in (240.0, 900.0):
+        for sc in candidate_scales:
+            hits, off = _peak_for_subset(sample_a, sc, max_shift)
+            # Small tie-breaker preference for 1.0x scale when hit counts are equal
+            if hits > best_hits or (hits == best_hits and sc == 1.0 and best_scale != 1.0):
+                best_scale, best_hits, best_off = sc, hits, off
+        if best_hits >= max(8, int(len(sample_a) * 0.12)):
+            break
+    if best_hits < 6:
+        return None
+
+    # Compute local offset per third of movie ONLY when a third genuinely breaks from global_off
+    # (e.g. an extended cut adding a new scene mid-movie), never overriding a strong global match.
+    n = len(sample_a)
+    third_offsets = []
+    if n >= 18:
+        t1, t2 = n // 3, (2 * n) // 3
+        for seg in (sample_a[:t1], sample_a[t1:t2], sample_a[t2:]):
+            # Count how many anchors in this third already match global_off within +-0.75s
+            g_hits = 0
+            for a_t in seg:
+                pred = best_scale * a_t + best_off
+                idx = bisect.bisect_left(cue_ts, pred)
+                if any(0 <= c < len(cue_ts) and abs(cue_ts[c] - pred) <= 0.75 for c in (idx - 1, idx)):
+                    g_hits += 1
+            if g_hits >= max(4, int(len(seg) * 0.35)):
+                third_offsets.append((seg[0], seg[-1], best_off))
+            else:
+                sh, so = _peak_for_subset(seg, best_scale, 600.0)
+                use_off = so if (sh >= max(6, g_hits * 2)) else best_off
+                third_offsets.append((seg[0], seg[-1], use_off))
+    return best_scale, best_off, best_hits, third_offsets
+
+
+def extract_mkv_subtitles(stream_url, language='en', request=None, timeout=(3.0, 5.5), max_samples=20,
+                          cancelled=None, diagnostics=None, anchor_srt=None):
     """Pure-Python HTTP Range sampling of embedded MKV text subtitles (S_TEXT/UTF8, ASS/SSA, WebVTT).
 
-    Zero ffmpeg required. Reads the MKV Tracks + Cues index and samples ~20 evenly spaced Clusters
-    across the movie to collect exact millisecond dialogue cues straight from the stream binary
-    for pinpoint CleanCut auto-alignment. Returns {'srt': str, ..., 'partial': True} or None.
+    Zero ffmpeg required. Reads the MKV Tracks + Cues index and samples evenly spaced subtitle cues
+    or Clusters across the movie to collect exact millisecond dialogue cues straight from the stream
+    binary for pinpoint CleanCut auto-alignment. When anchor_srt is supplied and the MKV Cues index
+    contains subtitle CueRelativePosition entries, uses fast 1D cue-timestamp correlation (~15ms)
+    to target the exact MKV blocks matching CleanCut's dialogue anchors over Keep-Alive HTTP Range
+    requests. Returns {'srt': str, ..., 'partial': True} or None.
     """
+    diag = diagnostics if isinstance(diagnostics, dict) else {}
     url, base_headers = _parse_stream_url(stream_url)
     if not url:
+        diag['reason'] = 'invalid_url'
         return None
     cancel_fn = cancelled or (lambda: False)
     session = None
@@ -936,18 +1062,26 @@ def extract_mkv_subtitles(stream_url, language='en', request=None, timeout=(3.0,
             session.trust_env = False
             request = session.request
         except Exception:
+            diag['reason'] = 'no_requests'
             return None
 
-    def fetch_range(start, end):
+    active_url = [url]
+
+    def fetch_range(start, end, update_redirect=False, req_timeout=None):
         if cancel_fn():
             return None, None
         headers = dict(base_headers)
         headers['Range'] = 'bytes=%d-%d' % (max(0, int(start)), max(0, int(end)))
         resp = None
         try:
-            resp = request('GET', url, headers=headers, timeout=timeout, stream=True, allow_redirects=True)
+            resp = request('GET', active_url[0], headers=headers, timeout=req_timeout or timeout,
+                           stream=True, allow_redirects=True)
             if resp.status_code != 206:
                 return None, None
+            if update_redirect:
+                final_u = getattr(resp, 'url', None)
+                if isinstance(final_u, str) and urlsplit(final_u).scheme in ('http', 'https'):
+                    active_url[0] = final_u
             cr = resp.headers.get('Content-Range', '')
             match = re.match(r'^bytes\s+(\d+)-(\d+)/(\d+)$', cr.strip())
             total_size = int(match.group(3)) if match else None
@@ -959,21 +1093,48 @@ def extract_mkv_subtitles(stream_url, language='en', request=None, timeout=(3.0,
                 resp.close()
 
     try:
-        head, total_size = fetch_range(0, 524287)
+        import time as _time
+        _t0 = _time.monotonic()
+        head, total_size = fetch_range(0, 524287, update_redirect=True)
+        diag['t_head_ms'] = int((_time.monotonic() - _t0) * 1000)
         if not head or len(head) < 16 or head[:4] != b'\x1a\x45\xdf\xa3':
+            diag['reason'] = 'not_mkv_or_no_range'
             return None
         layout = parse_mkv_subtitle_layout(head)
         if not layout:
+            diag['reason'] = 'invalid_mkv_layout'
             return None
         seg_pos = layout['segment_data_pos']
         ts_scale = layout['timestamp_scale']
-        seeks = layout['seeks']
+        seeks = dict(layout['seeks'])
         text_tracks = list(layout['text_tracks'])
 
-        # If Tracks lived past the first 512 KiB (e.g. large attachments), follow SeekHead
-        if not text_tracks and 0x1654AE6B in seeks:
+        # Follow secondary SeekHead (common at tail of MKVToolNix files) if Cues or Tracks missing
+        if (0x1C53BB6B not in seeks or (not text_tracks and 0x1654AE6B not in seeks)) and 0x114D9B74 in seeks:
+            sh_off = seg_pos + seeks[0x114D9B74]
+            sh_end = min(total_size - 1, sh_off + 65535) if total_size else (sh_off + 65535)
+            sh_blob, _ = fetch_range(sh_off, sh_end)
+            if sh_blob:
+                idx = sh_blob.find(b'\x11\x4d\x9b\x74')
+                if idx >= 0:
+                    _, shp = _ebml_vint(sh_blob, idx, keep_marker=True)
+                    shsize, shp = _ebml_vint(sh_blob, shp, keep_marker=False)
+                    if shsize is not None:
+                        shend = len(sh_blob) if shsize < 0 else min(len(sh_blob), shp + shsize)
+                        for k, v in _parse_mkv_seekhead(sh_blob, shp, shend).items():
+                            seeks.setdefault(k, v)
+
+        # If Tracks was truncated past 512 KiB or lived after large attachments, fetch full Tracks
+        tracks_range = layout.get('tracks_range')
+        if tracks_range is not None:
+            tr_start, tr_size = tracks_range
+            tr_end = min(total_size - 1, tr_start + min(tr_size, 524288) - 1) if total_size else (tr_start + min(tr_size, 524288) - 1)
+            tr_blob, _ = fetch_range(tr_start, tr_end)
+            if tr_blob:
+                text_tracks = _parse_mkv_text_tracks(tr_blob, 0, len(tr_blob))
+        elif not text_tracks and 0x1654AE6B in seeks:
             t_off = seg_pos + seeks[0x1654AE6B]
-            t_end = min(total_size - 1, t_off + 262143) if total_size else (t_off + 262143)
+            t_end = min(total_size - 1, t_off + 524287) if total_size else (t_off + 524287)
             t_blob, _ = fetch_range(t_off, t_end)
             if t_blob:
                 idx = t_blob.find(b'\x16\x54\xae\x6b')
@@ -983,105 +1144,274 @@ def extract_mkv_subtitles(stream_url, language='en', request=None, timeout=(3.0,
                     if tsize is not None:
                         tend = len(t_blob) if tsize < 0 else min(len(t_blob), tp + tsize)
                         text_tracks.extend(_parse_mkv_text_tracks(t_blob, tp, tend))
+        diag['text_tracks'] = ['%s/%s' % (t['language'], t['codec']) for t in text_tracks[:8]]
         if not text_tracks or cancel_fn():
+            diag['reason'] = 'cancelled' if cancel_fn() else 'no_text_tracks'
             return None
 
-        # Choose the best matching-language (default English), non-forced, non-commentary text track
-        base_lang = str(language or 'en').strip().lower().split('-')[0]
+        # Choose the best matching-language (default English), non-forced, non-commentary text track.
+        # Normalize BCP-47 tags like "en-us" -> "en" so MKVToolNix LanguageBCP47 tracks match cleanly.
+        base_lang = str(language or 'en').strip().lower().split('-')[0].split('_')[0]
         wanted = set(ISO639_1_TO_2.get(base_lang, (base_lang,))) | {base_lang}
+
+        def _lang_base(raw_lang):
+            return str(raw_lang or '').strip().lower().split('-')[0].split('_')[0]
+
         lang_tracks = [
             t for t in text_tracks
-            if (t['language'] in wanted) or (t['language'] == 'und' and len(text_tracks) == 1)
+            if (_lang_base(t['language']) in wanted) or (t['language'] == 'und' and len(text_tracks) == 1)
         ]
         if not lang_tracks:
+            diag['reason'] = 'no_lang_match'
             return None
         lang_tracks.sort(key=lambda t: (
             1 if (t['forced'] or _MKV_COMMENTARY_RE.search(t['name'])) else 0,
-            0 if t['language'] in wanted else 1,
+            0 if _lang_base(t['language']) in wanted else 1,
             0 if t['default'] else 1,
             t['number'],
         ))
         chosen = lang_tracks[0]
+        diag['chosen'] = '#%d %s/%s (%s)' % (chosen['number'], chosen['language'], chosen['codec'], chosen['name'] or 'unnamed')
 
-        # Locate and fetch Cues seek index
+        # Locate and fetch Cues seek index (preferring explicit subtitle CueTrack positions if indexed).
+        # Use a generous 10s read timeout for the one-time tail seek on large 4K files.
+        _tc0 = _time.monotonic()
         cues_entries = []
+        cues_timeout = (3.5, 10.0)
         if 0x1C53BB6B in seeks:
             c_off = seg_pos + seeks[0x1C53BB6B]
-            c_end = min(total_size - 1, c_off + 524287) if total_size else (c_off + 524287)
-            c_blob, _ = fetch_range(c_off, c_end)
+            c_end = min(total_size - 1, c_off + 786431) if total_size else (c_off + 786431)
+            c_blob, _ = fetch_range(c_off, c_end, req_timeout=cues_timeout)
             if c_blob:
-                cues_entries = parse_mkv_cues(c_blob, seg_pos, ts_scale)
+                cues_entries = parse_mkv_cues(c_blob, seg_pos, ts_scale, target_track=chosen['number'])
         if not cues_entries:
-            cues_entries = parse_mkv_cues(head, seg_pos, ts_scale)
+            cues_entries = parse_mkv_cues(head, seg_pos, ts_scale, target_track=chosen['number'])
         if not cues_entries and total_size and total_size > 65536:
-            tail_start = max(0, total_size - 524288)
-            tail_blob, _ = fetch_range(tail_start, total_size - 1)
+            tail_start = max(0, total_size - 1048576)
+            tail_blob, _ = fetch_range(tail_start, total_size - 1, req_timeout=cues_timeout)
             if tail_blob:
-                cues_entries = parse_mkv_cues(tail_blob, seg_pos, ts_scale)
+                cues_entries = parse_mkv_cues(tail_blob, seg_pos, ts_scale, target_track=chosen['number'])
+        diag['t_cues_ms'] = int((_time.monotonic() - _tc0) * 1000)
+        diag['cues_indexed'] = len(cues_entries)
         if not cues_entries or cancel_fn():
+            diag['reason'] = 'cancelled' if cancel_fn() else 'no_cues'
             return None
 
-        # Pick ~20 evenly distributed Cluster byte offsets across the full timeline (biasing early + spread)
-        n_cues = len(cues_entries)
-        sample_offsets = []
-        seen_idx = set()
-        if n_cues <= max_samples:
-            sample_offsets = [off for _, off in cues_entries]
-        else:
-            # Start after the first ~1.5% (past opening logos) through 95%
-            lo_idx = min(n_cues - 1, max(0, int(n_cues * 0.01)))
-            hi_idx = min(n_cues - 1, max(lo_idx + 1, int(n_cues * 0.95)))
-            step = (hi_idx - lo_idx) / float(max(1, max_samples - 1))
-            for i in range(max_samples):
+        # Parse informative unique anchor start times if anchor_srt was supplied
+        anchor_starts = []
+        if anchor_srt and '-->' in str(anchor_srt):
+            try:
+                parsed_anchors = parse_subtitle_cues(anchor_srt)
+                info_anchors = [c for c in parsed_anchors if len(c[4]) >= 3 or len(c[3]) >= 16]
+                counts = {}
+                for c in info_anchors:
+                    counts[c[3]] = counts.get(c[3], 0) + 1
+                anchor_starts = sorted({c[0] for c in info_anchors if counts.get(c[3], 0) == 1})
+            except Exception:
+                anchor_starts = []
+
+        # Check if Cues directly indexed the subtitle track with CueRelativePosition!
+        direct_sub_cues = [e for e in cues_entries if e[2] is not None]
+        use_direct = len(direct_sub_cues) >= 10
+        diag['direct_cues'] = use_direct
+
+        def _pick_evenly(entries, limit):
+            n = len(entries)
+            if n <= limit:
+                return list(entries)
+            lo_idx = min(n - 1, max(0, int(n * 0.01)))
+            hi_idx = min(n - 1, max(lo_idx + 1, int(n * 0.95)))
+            step = (hi_idx - lo_idx) / float(max(1, limit - 1))
+            out, seen = [], set()
+            for i in range(limit):
                 idx = int(round(lo_idx + i * step))
-                if idx not in seen_idx and 0 <= idx < n_cues:
-                    seen_idx.add(idx)
-                    sample_offsets.append(cues_entries[idx][1])
+                if idx not in seen and 0 <= idx < n:
+                    seen.add(idx)
+                    out.append(entries[idx])
+            return out
 
-        chunk_bytes = 393216  # 384 KiB per sampled cluster (fast even on high-bitrate 4K HEVC)
+        dur = layout.get('duration') or 0.0
+        bps = (total_size / dur) if (total_size and dur and dur > 60.0) else 1048576.0
+        cluster_chunk_bytes = int(max(393216, min(2621440, bps * 1.5)))
 
-        def _sample_one(abs_off):
-            if cancel_fn():
+        def _decode_direct_cue(t_sec, blob):
+            # RFC 9559: CueRelativePosition is relative to the Cluster's DATA start (after the
+            # 4-byte Cluster ID + 1..8-byte EBML size VINT, so 5..12 bytes after abs_cluster).
+            # Check standard offsets 5..14 first, then 0..4 and 15..23 for non-standard muxers.
+            if not blob or len(blob) < 6:
                 return []
-            end_off = min(total_size - 1, abs_off + chunk_bytes - 1) if total_size else (abs_off + chunk_bytes - 1)
-            blob, _ = fetch_range(abs_off, end_off)
-            if not blob:
-                return []
-            return parse_mkv_cluster_subtitles(blob, chosen, ts_scale)
+            fake_cluster_ts = max(100000, int(round(t_sec * 1e9 / ts_scale)))
+            ts_bytes = fake_cluster_ts.to_bytes(max(1, (fake_cluster_ts.bit_length() + 7) // 8), 'big')
+            ts_el = b'\xe7' + bytes([0x80 | len(ts_bytes)]) + ts_bytes
+            max_delta = min(24, len(blob) - 4)
+            scan_order = list(range(5, min(15, max_delta))) + list(range(0, min(5, max_delta))) + list(range(15, max_delta))
+            for delta in scan_order:
+                if blob[delta] not in (0xA0, 0xA3):
+                    continue
+                beid, bp = _ebml_vint(blob, delta, keep_marker=True)
+                bsize, bp = _ebml_vint(blob, bp, keep_marker=False)
+                if beid in (0xA0, 0xA3) and bsize is not None and 2 <= bsize <= 65536 and bp + bsize <= len(blob):
+                    inner = ts_el + blob[delta:bp + bsize]
+                    n = len(inner)
+                    if n < 0x3FFF:
+                        sz_vint = bytes([0x40 | (n >> 8), n & 0xFF])
+                    else:
+                        sz_vint = bytes([0x20 | (n >> 16), (n >> 8) & 0xFF, n & 0xFF])
+                    cues = parse_mkv_cluster_subtitles(b'\x1f\x43\xb6\x75' + sz_vint + inner, chosen, ts_scale)
+                    if cues:
+                        return [(t_sec, t_sec + max(0.5, c[1] - c[0]), c[2]) for c in cues]
+            return []
 
-        raw_cues = []
-        if session is not None:
-            # requests.Session is not guaranteed thread-safe across shared adapters; use bounded sequential/pool safely
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                def _sample_thread(abs_off):
-                    if cancel_fn():
-                        return []
-                    from requests import Session as _Sess
+        def _fetch_and_parse(entries, chunk_sz, direct_mode):
+            def _entry_range(entry):
+                _, abs_cluster, rel_pos = entry
+                if direct_mode and rel_pos is not None:
+                    start_off = abs_cluster + rel_pos
+                    return start_off, start_off + chunk_sz - 1
+                return abs_cluster, abs_cluster + chunk_sz - 1
+
+            def _parse_blob(entry, blob):
+                if not blob:
+                    return []
+                if direct_mode and entry[2] is not None:
+                    return _decode_direct_cue(entry[0], blob)
+                return parse_mkv_cluster_subtitles(blob, chosen, ts_scale)
+
+            results = []
+            req_timeout = (3.0, 7.5) if direct_mode else (3.5, 9.0)
+            http_ok = [0]
+            http_fail = [0]
+            if session is not None and len(entries) > 1:
+                from queue import Queue
+                from requests import Session as _Sess
+                # 6 concurrent Keep-Alive sessions keep 18 guided 8KiB seeks to only 3 waves (~6-9s)
+                # even when cold storage seeks on 70GB 4K MKVs take 2-4s each!
+                n_workers = min(6 if direct_mode else 4, len(entries))
+                sess_pool = Queue()
+                all_sessions = []
+                for _ in range(n_workers):
                     s = _Sess()
                     s.trust_env = False
-                    try:
-                        headers = dict(base_headers)
-                        end_off = min(total_size - 1, abs_off + chunk_bytes - 1) if total_size else (abs_off + chunk_bytes - 1)
-                        headers['Range'] = 'bytes=%d-%d' % (abs_off, end_off)
-                        r = s.request('GET', url, headers=headers, timeout=timeout, stream=True, allow_redirects=True)
+                    sess_pool.put(s)
+                    all_sessions.append(s)
+                try:
+                    def _sample_thread(entry):
+                        if cancel_fn():
+                            return []
+                        s = sess_pool.get()
                         try:
-                            if r.status_code != 206:
-                                return []
-                            blob = _read_bounded(r, chunk_bytes)
-                            return parse_mkv_cluster_subtitles(blob, chosen, ts_scale)
+                            headers = dict(base_headers)
+                            lo, hi = _entry_range(entry)
+                            if total_size:
+                                hi = min(total_size - 1, hi)
+                            headers['Range'] = 'bytes=%d-%d' % (lo, hi)
+                            r = s.request('GET', active_url[0], headers=headers, timeout=req_timeout, stream=True, allow_redirects=True)
+                            try:
+                                if r.status_code != 206:
+                                    http_fail[0] += 1
+                                    return []
+                                blob = _read_bounded(r, hi - lo + 1)
+                                http_ok[0] += 1
+                                return _parse_blob(entry, blob)
+                            finally:
+                                r.close()
+                        except Exception:
+                            http_fail[0] += 1
+                            return []
                         finally:
-                            r.close()
-                    except Exception:
-                        return []
-                    finally:
-                        s.close()
-                for res in pool.map(_sample_thread, sample_offsets):
-                    raw_cues.extend(res)
-        else:
-            for abs_off in sample_offsets:
-                raw_cues.extend(_sample_one(abs_off))
+                            sess_pool.put(s)
 
+                    with ThreadPoolExecutor(max_workers=n_workers) as pool:
+                        for res in pool.map(_sample_thread, entries):
+                            results.extend(res)
+                finally:
+                    for s in all_sessions:
+                        try:
+                            s.close()
+                        except Exception:
+                            pass
+            else:
+                for entry in entries:
+                    if cancel_fn():
+                        break
+                    lo, hi = _entry_range(entry)
+                    if total_size:
+                        hi = min(total_size - 1, hi)
+                    blob, _ = fetch_range(lo, hi)
+                    if blob:
+                        http_ok[0] += 1
+                        results.extend(_parse_blob(entry, blob))
+                    else:
+                        http_fail[0] += 1
+            diag['http_ok'] = http_ok[0]
+            diag['http_fail'] = http_fail[0]
+            return results
+
+        _ts0 = _time.monotonic()
+        if use_direct:
+            selected = []
+            if anchor_starts:
+                corr = _correlate_mkv_cue_times(anchor_starts, direct_sub_cues)
+                if corr is not None:
+                    best_scale, global_off, peak_hits, third_offsets = corr
+                    diag['guided'] = True
+                    diag['pred_scale'] = round(best_scale, 5)
+                    diag['pred_offset'] = round(global_off, 2)
+                    diag['pred_hits'] = peak_hits
+                    cue_ts = [e[0] for e in direct_sub_cues]
+
+                    def _local_off(a_t):
+                        for lo_a, hi_a, off_a in third_offsets:
+                            if lo_a <= a_t <= hi_a:
+                                return off_a
+                        return global_off
+
+                    # Pick up to 18 evenly spaced informative anchors (~90% exact match rate,
+                    # needing only 8 matches) = just 3 waves across 6 Keep-Alive workers!
+                    pick_anchors = _pick_evenly(anchor_starts, min(18, len(anchor_starts)))
+                    seen_cue_idx = set()
+                    for a_t in pick_anchors:
+                        pred_t = best_scale * a_t + _local_off(a_t)
+                        idx = bisect.bisect_left(cue_ts, pred_t)
+                        best_i, best_diff = None, 2.5
+                        for cand in (idx - 1, idx):
+                            if 0 <= cand < len(cue_ts):
+                                d = abs(cue_ts[cand] - pred_t)
+                                if d < best_diff:
+                                    best_diff = d
+                                    best_i = cand
+                        if best_i is not None and best_i not in seen_cue_idx:
+                            seen_cue_idx.add(best_i)
+                            selected.append(direct_sub_cues[best_i])
+            if len(selected) < 12:
+                diag['guided'] = False
+                selected = _pick_evenly(direct_sub_cues, min(40, len(direct_sub_cues)))
+            diag['direct_tried'] = len(selected)
+            diag['chunk_kib'] = 8
+            raw_cues = _fetch_and_parse(selected, 8192, True)
+            if len(raw_cues) < 6 and not cancel_fn():
+                # Fallback: scan full Clusters at those exact subtitle Cluster offsets
+                seen_cl = set()
+                cl_entries = []
+                for e in direct_sub_cues:
+                    if e[1] not in seen_cl:
+                        seen_cl.add(e[1])
+                        cl_entries.append((e[0], e[1], None))
+                limit = 12 if cluster_chunk_bytes > 1572864 else max_samples
+                selected = _pick_evenly(cl_entries, min(limit, len(cl_entries)))
+                diag['direct_cues'] = False
+                diag['chunk_kib'] = cluster_chunk_bytes // 1024
+                raw_cues = _fetch_and_parse(selected, cluster_chunk_bytes, False)
+        else:
+            limit = 12 if cluster_chunk_bytes > 1572864 else max_samples
+            selected = _pick_evenly(cues_entries, min(limit, len(cues_entries)))
+            diag['chunk_kib'] = cluster_chunk_bytes // 1024
+            raw_cues = _fetch_and_parse(selected, cluster_chunk_bytes, False)
+        diag['t_sample_ms'] = int((_time.monotonic() - _ts0) * 1000)
+
+        diag['raw_cues'] = len(raw_cues)
         if len(raw_cues) < 6:
+            diag['reason'] = 'too_few_cues(%d)' % len(raw_cues)
             return None
         deduped = []
         seen_cues = set()
@@ -1093,6 +1423,7 @@ def extract_mkv_subtitles(stream_url, language='en', request=None, timeout=(3.0,
             deduped.append((a, b, txt))
         srt = '\n\n'.join('%d\n%s --> %s\n%s' % (i + 1, _format_srt_time(a), _format_srt_time(b), txt)
                           for i, (a, b, txt) in enumerate(deduped)) + '\n'
+        diag['reason'] = 'ok'
         return {
             'srt': srt,
             'language': chosen['language'],
@@ -1101,7 +1432,8 @@ def extract_mkv_subtitles(stream_url, language='en', request=None, timeout=(3.0,
             'cue_count': len(deduped),
             'partial': True,
         }
-    except Exception:
+    except Exception as exc:
+        diag['reason'] = 'exception:%s' % exc
         return None
     finally:
         if session is not None:
@@ -1129,10 +1461,14 @@ def _read_bounded(response, limit):
         remaining = limit - total
         if remaining <= 0:
             break
-        chunks.append(chunk[:remaining])
-        total += min(len(chunk), remaining)
-        if total >= limit:
+        if len(chunk) > remaining:
+            chunks.append(chunk[:remaining])
+            total += remaining
             break
+        chunks.append(chunk)
+        total += len(chunk)
+        # Do NOT break when total == limit so iter_content finishes cleanly on exact-length
+        # 206 Range responses and urllib3 returns the open socket to the HTTP/1.1 Keep-Alive pool!
     return b''.join(chunks)
 
 
@@ -1517,7 +1853,14 @@ def align_subtitles(source_srt, target_srt):
         raise FilterError('Matched dialogue spans too little of the video to align safely')
 
     affine = _fit_single_affine(pairs)
-    if affine and affine['inlier_ratio'] >= 0.85 and affine['max_outlier_run'] < 3 and affine['median_error'] <= 0.5:
+    affine_strong = bool(
+        affine and affine['inlier_count'] >= min_anchors and affine['max_outlier_run'] < 3
+        and (
+            (affine['inlier_ratio'] >= 0.85 and affine['median_error'] <= 0.5)
+            or (affine['inlier_ratio'] >= 0.75 and affine['median_error'] <= 0.35)
+        )
+    )
+    if affine_strong:
         scale, offset = affine['scale'], affine['offset']
         time_map = {'mode': 'affine', 'scale': scale, 'offset': offset}
         rate_note = ' | ' + affine['fps_label'] if affine['fps_label'] else ''

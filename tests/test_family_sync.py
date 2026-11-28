@@ -295,9 +295,10 @@ class SubtitleDialogueWarpTests(unittest.TestCase):
         rus_track = el(b'\xae',
             el(b'\xd7', b'\x02') + el(b'\x83', b'\x11') + el(b'\x86', b'S_TEXT/UTF8') + el(b'\x22\xb5\x9c', b'rus'))
         eng_comp = el(b'\x6d\x80', el(b'\x62\x40', el(b'\x50\x34', el(b'\x42\x54', b'\x00'))))
+        # Omit Language (0x22B59C) on the English track — RFC 9559 Matroska spec defaults omitted Language to "eng"!
         eng_track = el(b'\xae',
             el(b'\xd7', b'\x03') + el(b'\x83', b'\x11') + el(b'\x86', b'S_TEXT/UTF8')
-            + el(b'\x22\xb5\x9c', b'eng') + el(b'\x53\x6e', b'English Full') + eng_comp)
+            + el(b'\x53\x6e', b'English Full') + eng_comp)
         tracks_el = el(b'\x16\x54\xae\x6b', rus_track + eng_track)
 
         clusters = bytearray()
@@ -342,6 +343,176 @@ class SubtitleDialogueWarpTests(unittest.TestCase):
         self.assertEqual(res['cue_count'], 12)
         report = sync.align_subtitles(make_srt(base_cues), res['srt'])
         self.assertAlmostEqual(report['time_map']['offset'], 10.0, delta=0.1)
+
+    def test_pure_python_extract_mkv_subtitles_cue_relative_position_and_bcp47(self):
+        import re
+
+        def ebml_vint_size(n):
+            if n < 0x7F:
+                return bytes([0x80 | n])
+            if n < 0x3FFF:
+                return bytes([0x40 | (n >> 8), n & 0xFF])
+            return bytes([0x20 | (n >> 16), (n >> 8) & 0xFF, n & 0xFF])
+
+        def el(eid_bytes, payload):
+            return eid_bytes + ebml_vint_size(len(payload)) + payload
+
+        def uint_bytes(val):
+            if val == 0:
+                return b'\x00'
+            out = []
+            while val:
+                out.append(val & 0xFF)
+                val >>= 8
+            return bytes(reversed(out))
+
+        # Build an MKV with LanguageBCP47="en-US", 12-byte Cluster headers (8-byte VINT size),
+        # dummy audio SimpleBlocks before each subtitle BlockGroup, and RFC 9559 CueTrack +
+        # CueRelativePosition (relative to Cluster payload start, NOT Cluster element start!).
+        base_cues = self._base_cues()[:12]
+        info_el = el(b'\x15\x49\xa9\x66', el(b'\x2a\xd7\xb1', uint_bytes(1000000)))
+        eng_track = el(b'\xae',
+            el(b'\xd7', b'\x05') + el(b'\x83', b'\x11') + el(b'\x86', b'S_TEXT/UTF8')
+            + el(b'\x22\xb5\x9d', b'en-US') + el(b'\x53\x6e', b'English SDH'))
+        tracks_el = el(b'\x16\x54\xae\x6b', eng_track)
+        prefix_body = info_el + tracks_el
+
+        clusters = bytearray()
+        cue_points = bytearray()
+        for s, e, txt in base_cues:
+            shifted_ms = int(round((s - 7.0) * 1000))
+            dur_ms = int(round((e - s) * 1000))
+            cluster_rel_pos = len(prefix_body) + len(clusters)
+            ts_el = el(b'\xe7', uint_bytes(shifted_ms))
+            # Put 3 dummy audio/video SimpleBlocks (track 1) BEFORE the subtitle BlockGroup
+            dummy_blk = el(b'\xa3', b'\x81\x00\x00\x80' + b'\x55' * 120)
+            before_sub = ts_el + dummy_blk * 3
+            # RFC 9559: CueRelativePosition is byte offset from first byte of Cluster payload data!
+            cue_rel_pos = len(before_sub)
+            # Negative rel_ts (-500ms) inside block to verify exact CueTime handling
+            blk = b'\x85' + struct.pack('>h', -500) + b'\x00' + txt.encode('utf-8')
+            bg = el(b'\xa0', el(b'\xa1', blk) + el(b'\x9b', uint_bytes(dur_ms)))
+            cluster_payload = before_sub + bg
+            # 8-byte VINT size header (12 bytes total Cluster header, just like MKVToolNix!)
+            size8 = struct.pack('>Q', (1 << 56) | len(cluster_payload))
+            cluster_el = b'\x1f\x43\xb6\x75' + size8 + cluster_payload
+            clusters.extend(cluster_el)
+            cue_points.extend(el(b'\xbb',
+                el(b'\xb3', uint_bytes(shifted_ms))
+                + el(b'\xb7', el(b'\xf7', b'\x05') + el(b'\xf1', uint_bytes(cluster_rel_pos)) + el(b'\xf0', uint_bytes(cue_rel_pos)))))
+
+        cues_el = el(b'\x1c\x53\xbb\x6b', bytes(cue_points))
+        ebml_hdr = el(b'\x1a\x45\xdf\xa3', el(b'\x42\x82', b'matroska'))
+        seg_body = prefix_body + bytes(clusters) + cues_el
+        mkv_bytes = ebml_hdr + b'\x18\x53\x80\x67' + ebml_vint_size(len(seg_body)) + seg_body
+
+        range_sizes = []
+        def fake_range_req(method, url, headers=None, **kw):
+            rng = (headers or {}).get('Range', '')
+            m = re.match(r'^bytes=(\d+)-(\d+)$', rng)
+            lo, hi = int(m.group(1)), min(len(mkv_bytes) - 1, int(m.group(2)))
+            range_sizes.append(int(m.group(2)) - int(m.group(1)) + 1)
+            chunk = mkv_bytes[lo:hi + 1]
+            return Mock(
+                status_code=206,
+                headers={'Content-Range': 'bytes %d-%d/%d' % (lo, hi, len(mkv_bytes))},
+                iter_content=lambda chunk_size=16384: [chunk],
+                close=Mock(),
+            )
+
+        diag = {}
+        res = sync.extract_mkv_subtitles('https://cdn.example/Titanic.BCP47.mkv', language='en',
+                                         request=fake_range_req, diagnostics=diag)
+        self.assertIsNotNone(res)
+        self.assertTrue(diag.get('direct_cues'))
+        self.assertEqual(diag.get('chunk_kib'), 8)
+        self.assertEqual(res['cue_count'], 12)
+        # All 12 cue reads used tiny <=8 KiB direct Range fetches (not multi-MiB clusters!)
+        self.assertGreaterEqual(len(range_sizes), 13)
+        self.assertTrue(all(sz <= 8192 for sz in range_sizes[1:]))
+        report = sync.align_subtitles(make_srt(base_cues), res['srt'])
+        self.assertAlmostEqual(report['time_map']['offset'], -7.0, delta=0.1)
+
+    def test_anchor_guided_mkv_correlation_matches_sparse_anchors_among_dense_mkv_cues(self):
+        import re
+
+        def ebml_vint_size(n):
+            if n < 0x7F:
+                return bytes([0x80 | n])
+            if n < 0x3FFF:
+                return bytes([0x40 | (n >> 8), n & 0xFF])
+            return bytes([0x20 | (n >> 16), (n >> 8) & 0xFF, n & 0xFF])
+
+        def el(eid_bytes, payload):
+            return eid_bytes + ebml_vint_size(len(payload)) + payload
+
+        def uint_bytes(val):
+            if val == 0:
+                return b'\x00'
+            out = []
+            while val:
+                out.append(val & 0xFF)
+                val >>= 8
+            return bytes(reversed(out))
+
+        # Build a realistic dense MKV with 200 subtitle cues (shifted by -10.0s),
+        # while CleanCut's sparse anchor_srt only has 20 cues (10% of the MKV!).
+        all_cues = []
+        anchor_cues = []
+        for idx in range(200):
+            base_s = 60.0 + idx * 15.0
+            if idx % 10 == 0 and (idx // 10) < len(SAMPLE_LINES):
+                txt = SAMPLE_LINES[idx // 10]
+                anchor_cues.append((base_s, base_s + 3.0, txt))
+            else:
+                txt = 'Filler background conversation cue number %d aboard ship' % idx
+            all_cues.append((base_s - 10.0, base_s - 7.0, txt))
+
+        info_el = el(b'\x15\x49\xa9\x66', el(b'\x2a\xd7\xb1', uint_bytes(1000000)))
+        eng_track = el(b'\xae', el(b'\xd7', b'\x04') + el(b'\x83', b'\x11') + el(b'\x86', b'S_TEXT/UTF8'))
+        prefix_body = info_el + el(b'\x16\x54\xae\x6b', eng_track)
+        clusters = bytearray()
+        cue_points = bytearray()
+        for s, e, txt in all_cues:
+            ms = int(round(s * 1000))
+            dur_ms = int(round((e - s) * 1000))
+            cl_pos = len(prefix_body) + len(clusters)
+            ts_el = el(b'\xe7', uint_bytes(ms))
+            blk = b'\x84\x00\x00\x00' + txt.encode('utf-8')
+            bg = el(b'\xa0', el(b'\xa1', blk) + el(b'\x9b', uint_bytes(dur_ms)))
+            payload = ts_el + bg
+            clusters.extend(b'\x1f\x43\xb6\x75' + struct.pack('>Q', (1 << 56) | len(payload)) + payload)
+            cue_points.extend(el(b'\xbb',
+                el(b'\xb3', uint_bytes(ms))
+                + el(b'\xb7', el(b'\xf7', b'\x04') + el(b'\xf1', uint_bytes(cl_pos)) + el(b'\xf0', uint_bytes(len(ts_el))))))
+        seg_body = prefix_body + bytes(clusters) + el(b'\x1c\x53\xbb\x6b', bytes(cue_points))
+        mkv_bytes = el(b'\x1a\x45\xdf\xa3', el(b'\x42\x82', b'matroska')) + b'\x18\x53\x80\x67' + ebml_vint_size(len(seg_body)) + seg_body
+
+        def fake_range_req(method, url, headers=None, **kw):
+            rng = (headers or {}).get('Range', '')
+            m = re.match(r'^bytes=(\d+)-(\d+)$', rng)
+            lo, hi = int(m.group(1)), min(len(mkv_bytes) - 1, int(m.group(2)))
+            chunk = mkv_bytes[lo:hi + 1]
+            return Mock(
+                status_code=206,
+                url='https://resolved-cdn.example/video.mkv',
+                headers={'Content-Range': 'bytes %d-%d/%d' % (lo, hi, len(mkv_bytes))},
+                iter_content=lambda chunk_size=16384: [chunk],
+                close=Mock(),
+            )
+
+        diag = {}
+        anchor_srt = make_srt(anchor_cues)
+        res = sync.extract_mkv_subtitles(
+            'https://rd.example/Titanic.Dense.mkv', language='en',
+            request=fake_range_req, diagnostics=diag, anchor_srt=anchor_srt)
+        self.assertIsNotNone(res)
+        self.assertTrue(diag.get('guided'))
+        self.assertAlmostEqual(diag.get('pred_offset'), -10.0, delta=0.5)
+        self.assertGreaterEqual(res['cue_count'], 16)
+        report = sync.align_subtitles(anchor_srt, res['srt'])
+        self.assertGreaterEqual(report['anchor_count'], 16)
+        self.assertAlmostEqual(report['time_map']['offset'], -10.0, delta=0.05)
 
 
 class MoviehashSubtitlesAndPersistenceTests(unittest.TestCase):
