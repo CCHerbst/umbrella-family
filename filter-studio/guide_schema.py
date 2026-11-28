@@ -111,6 +111,15 @@ DIALOGUE_TIMING_SOURCE_CLASSES = frozenset((
 ))
 VALID_SUPPORTS = ('content', 'timing', 'both')
 
+# Slurs that must NEVER be displayed or stored verbatim (even when unmasked in drawer)
+_SLUR_ONLY_RE = re.compile(
+    r'\b('
+    r'n+i+g+g+(?:e+r|a)s?|f+a+g+g*o*t+s?|k+i+k+e+s?|s+p+i+c+s?\b|c+h+i+n+k+s?|'
+    r'w+e+t+b+a+c+k+s?|r+e+t+a+r+d+(?:s|ed)?|t+r+a+n+n+(?:y|ies)|d+y+k+e+s?\b'
+    r')\b',
+    re.IGNORECASE,
+)
+
 # Offensive words & slurs that must NEVER be displayed raw in the default public table
 _REDACTED_TERMS_RE = re.compile(
     r'\b('
@@ -121,6 +130,54 @@ _REDACTED_TERMS_RE = re.compile(
     r')\b',
     re.IGNORECASE,
 )
+
+# Broader profanity/vulgar/irreverent terms masked by default in the "Why this rating?" excerpt viewer
+_EXCERPT_MASK_RE = re.compile(
+    r'\b('
+    r'g+o+d+\s*d+a+m+n+\w*|g+o+d+d+a+m+m+i+t|d+a+m+n+\w*|d+a+m+m+i+t|'
+    r'b+a+s+t+a+r+d+s?|p+i+s+s+\w*|c+o+c+k+s?|d+i+c+k+s?|p+u+s+s+y|'
+    r't+i+t+s?|t+i+t+t+i+e+s|b+u+l+l+s+h+i+t\w*|h+o+r+s+e+s+h+i+t|'
+    r'j+e+s+u+s\s+c+h+r+i+s+t|c+h+r+i+s+t\s+a+l+m+i+g+h+t+y|h+o+l+y\s+h+e+l+l|h+o+l+y\s+c+r+a+p'
+    r')\b',
+    re.IGNORECASE,
+)
+
+
+def _star_word(word):
+    """Mask a word preserving its first letter for parent recognition (e.g. goddamned -> g********)."""
+    def _mask_token(tok):
+        if len(tok) <= 2:
+            return tok[0] + '*' * (len(tok) - 1)
+        return tok[0] + ('*' * (len(tok) - 1))
+    return re.sub(r'[A-Za-z]+', lambda m: _mask_token(m.group(0)), word)
+
+
+def format_dialogue_excerpt_line(text, matched_term=None, reveal_non_slurs=False, max_len=180):
+    """Sanitize a dialogue line for the Evidence drawer.
+
+    - Slurs are ALWAYS replaced with `[slur redacted]` (never stored or shown raw).
+    - By default (`reveal_non_slurs=False`), profanity/vulgar/irreverent matched terms
+      are cleanly starred (e.g. `g********`, `f***`) so parents can see why a line was
+      flagged without displaying explicit words verbatim.
+    """
+    clean = re.sub(r'<[^>]+>', ' ', str(text or ''))
+    clean = re.sub(r'[\r\n\t\x00-\x1f\x7f]+', ' ', clean)
+    clean = re.sub(r'\s+', ' ', clean).strip()
+    clean = _SLUR_ONLY_RE.sub('[slur redacted]', clean)
+    if not reveal_non_slurs:
+        clean = _REDACTED_TERMS_RE.sub(lambda m: _star_word(m.group(0)), clean)
+        clean = _EXCERPT_MASK_RE.sub(lambda m: _star_word(m.group(0)), clean)
+        if matched_term and matched_term != '[censored]':
+            term_clean = str(matched_term).strip()
+            if term_clean and not _SLUR_ONLY_RE.search(term_clean):
+                clean = re.sub(
+                    r'(?i)\b' + re.escape(term_clean) + r'\b',
+                    lambda m: _star_word(m.group(0)),
+                    clean,
+                )
+    if len(clean) > max_len:
+        clean = clean[:max_len - 1].rstrip() + '…'
+    return clean
 
 
 def now_iso():
@@ -258,7 +315,7 @@ def validate_source(src):
         'editionMatch': edition_match,
         'supports': supports,
         'timecodesPresent': bool(src.get('timecodesPresent', False)),
-        'summary': sanitize_clinical_text(src.get('summary') or '', 400),
+        'summary': sanitize_clinical_text(src.get('summary') or '', 600),
         'contentHash': str(src.get('contentHash') or '')[:64],
     }
 
@@ -456,6 +513,24 @@ def validate_event(raw, sources_by_id, runtime_seconds=None, strict_ids=True):
         event['suggestedPaddingSeconds'] = max(0, min(120, int(round(float(raw['suggestedPaddingSeconds'])))))
     if raw.get('reviewNote'):
         event['reviewNote'] = sanitize_clinical_text(raw['reviewNote'], 240)
+    if isinstance(raw.get('excerptLines'), list) and raw['excerptLines']:
+        clean_lines = []
+        for ln in raw['excerptLines'][:8]:
+            if not isinstance(ln, dict):
+                continue
+            masked = format_dialogue_excerpt_line(ln.get('textMasked') or '', reveal_non_slurs=False)
+            if not masked:
+                continue
+            item = {
+                'time': str(ln.get('time') or '')[:16],
+                'textMasked': masked,
+                'isMatch': bool(ln.get('isMatch', False)),
+            }
+            if ln.get('textRevealed'):
+                item['textRevealed'] = format_dialogue_excerpt_line(ln.get('textRevealed'), reveal_non_slurs=True)
+            clean_lines.append(item)
+        if clean_lines:
+            event['excerptLines'] = clean_lines
     return event
 
 

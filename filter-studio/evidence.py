@@ -13,9 +13,11 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from guide_schema import (
+    format_hms,
     now_iso,
     sanitize_clinical_text,
 )
+from language_detector import _SUBTITLE_AD_RE, parse_subtitle_cues
 
 USER_AGENT = 'UmbrellaFamilyFilterStudio/2.0'
 OPENSUBTITLES_REST_UA = 'TemporaryUserAgent'
@@ -517,6 +519,21 @@ def gather_evidence(
     limitations = []
     seen_hashes = set()
 
+    def _build_source_summary(source_class, source_type, text):
+        if source_class == 'time_aligned_captions' and '-->' in str(text or ''):
+            parsed = parse_subtitle_cues(text)
+            cues = [c for c in parsed['cues'] if not _SUBTITLE_AD_RE.search(c.get('text', ''))]
+            if cues:
+                first_t = format_hms(int(cues[0]['startSeconds']))
+                last_t = format_hms(int(cues[-1]['endSeconds']))
+                origin = 'authorized transcript' if source_type == 'authorized_transcript' else 'time-aligned subtitle track'
+                return (
+                    '%s containing %d timed dialogue cues spanning %s–%s. '
+                    'Individual flagged lines are shown above in the Matched Dialogue Excerpt.'
+                    % (origin[0].upper() + origin[1:], len(cues), first_t, last_t)
+                )
+        return sanitize_clinical_text(str(text or '')[:600], 600)
+
     def _add_source(source_class, source_type, title, text, url=None,
                     edition_match='unknown', supports='content', timecodes=False):
         content_hash = _sha256_short(text or title)
@@ -535,7 +552,7 @@ def gather_evidence(
             'editionMatch': edition_match,
             'supports': supports,
             'timecodesPresent': bool(timecodes),
-            'summary': sanitize_clinical_text(text[:380], 380),
+            'summary': _build_source_summary(source_class, source_type, text),
             'contentHash': content_hash,
         })
         evidence_texts[sid] = str(text or '')[:40000]

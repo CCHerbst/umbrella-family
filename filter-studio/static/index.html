@@ -417,8 +417,41 @@
       padding: 22px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 14px;
     }
     .evidence-card {
-      padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); font-size: 12.5px;
+      padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); font-size: 12.5px;
+      display: flex; flex-direction: column; gap: 8px;
     }
+    .evidence-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+    .evidence-card-title { font-weight: 700; font-size: 13px; color: var(--ink); line-height: 1.35; }
+    .evidence-meta-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); }
+    .evidence-summary { color: var(--ink); line-height: 1.55; font-size: 12.5px; opacity: 0.9; }
+    .evidence-link {
+      display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600;
+      color: var(--accent); text-decoration: none; width: fit-content;
+    }
+    .evidence-link:hover { text-decoration: underline; }
+    .excerpt-box {
+      margin-top: 10px; padding: 12px 14px; border-radius: 10px;
+      border: 1px solid var(--border-strong); background: var(--surface-2);
+    }
+    .excerpt-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .excerpt-list { display: flex; flex-direction: column; gap: 6px; }
+    .excerpt-line {
+      display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: baseline;
+      padding: 6px 9px; border-radius: 7px; font-size: 12.5px; line-height: 1.45;
+      color: var(--muted); background: transparent;
+    }
+    .excerpt-line.match {
+      background: var(--amber-soft); border-left: 3px solid var(--amber);
+      color: var(--ink); font-weight: 600;
+    }
+    .excerpt-time {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+      color: var(--dim); white-space: nowrap;
+    }
+    .excerpt-line.match .excerpt-time { color: var(--amber); font-weight: 700; }
 
     .modal-backdrop {
       position: fixed; inset: 0; z-index: 65; background: var(--backdrop);
@@ -1474,42 +1507,146 @@
     });
 
     // Evidence & Human Revision Drawer
+    const SOURCE_CLASS_LABELS = {
+      human_reviewed_timing: 'Human-Reviewed Timing',
+      timestamped_media_analysis: 'Timestamped Media Analysis',
+      time_aligned_captions: 'Time-Aligned Subtitles',
+      published_timestamped_guide: 'Published Timestamped Guide',
+      official_advisory_or_review: 'Official Advisory / Review',
+      plot_summary_or_knowledge: 'Metadata Overview',
+    };
+    const SUPPORTS_LABELS = { both: 'Content & Timing', content: 'Content Only', timing: 'Timing Only' };
+
+    function fmtNiceDate(iso) {
+      if (!iso) return '';
+      try {
+        const d = new Date(iso);
+        if (!Number.isNaN(d.getTime())) {
+          return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        }
+      } catch {}
+      return String(iso).slice(0, 10);
+    }
+
+    function fmtSourceLink(url) {
+      if (!url) return '';
+      if (/^https?:\/\//.test(url)) {
+        try {
+          const host = new URL(url).hostname.replace(/^www\./, '');
+          return `<a class="evidence-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">View source on ${esc(host)} ↗</a>`;
+        } catch {
+          return `<a class="evidence-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open source ↗</a>`;
+        }
+      }
+      if (url.startsWith('upload://')) return '<span class="badge badge-teal">Uploaded by user</span>';
+      return '';
+    }
+
+    function fmtSourceSummaryHtml(summary, sourceClass) {
+      const raw = String(summary || '').trim();
+      if (!raw) return '';
+      // Gracefully format legacy cached raw SRT blobs into clean timestamped dialogue lines
+      if (sourceClass === 'time_aligned_captions' && /\d{2}:\d{2}:\d{2}[.,]\d{3}\s*(?:-->|→)/.test(raw)) {
+        const parts = raw.split(/(?=(?:\b\d+\s+)?\d{2}:\d{2}:\d{2}[.,]\d{3}\s*(?:-->|→))/g);
+        const cleaned = [];
+        for (const p of parts) {
+          const m = p.match(/(?:\b\d+\s+)?(\d{2}:\d{2}:\d{2})[.,]\d{3}\s*(?:-->|→)\s*\d{2}:\d{2}:\d{2}[.,]\d{3}\s*([\s\S]*)/);
+          if (!m) continue;
+          const txt = m[2].trim();
+          if (!txt || /opensubtitles|subscene|www\.|\.com\b/i.test(txt)) continue;
+          cleaned.push(`<div class="excerpt-line"><span class="excerpt-time">${esc(m[1])}</span><span>${esc(txt)}</span></div>`);
+        }
+        if (cleaned.length) {
+          return `<div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">Opening subtitle preview (click <strong>Regenerate</strong> to load exact matched scene excerpts):</div><div class="excerpt-list">${cleaned.slice(0, 4).join('')}</div>`;
+        }
+      }
+      return `<div class="evidence-summary">${esc(raw)}</div>`;
+    }
+
+    function renderExcerptLinesHtml(lines, reveal) {
+      return (lines || []).map(ln => {
+        const txt = reveal && ln.textRevealed ? ln.textRevealed : ln.textMasked;
+        return `
+          <div class="excerpt-line ${ln.isMatch ? 'match' : ''}">
+            <span class="excerpt-time">${esc(ln.time || '')}</span>
+            <span>${esc(txt)}${ln.isMatch ? ' <span class="badge badge-amber" style="margin-left:4px;">Matched line</span>' : ''}</span>
+          </div>`;
+      }).join('');
+    }
+
     function openEvidenceDrawer(eventId) {
       if (!currentGuide) return;
       const row = (currentGuide.rows || []).find(r => r.id === eventId);
       if (!row) return;
       drawerEventId = eventId;
-      $('dr-subtitle').textContent = `${row.timeFrame} · Confidence: ${row.contentConfidence} · Edition match: ${row.editionMatch} · Review: ${row.reviewStatus}`;
+      const confLabel = String(row.contentConfidence || 'medium');
+      const edLabel = String(row.editionMatch || 'unknown');
+      const revLabel = String(row.reviewStatus || 'unreviewed').replace(/_/g, ' ');
+      $('dr-subtitle').textContent = `${row.timeFrame} · Confidence: ${confLabel} · Edition: ${edLabel} · Status: ${revLabel}`;
       const srcById = Object.fromEntries((currentGuide.sources || []).map(s => [s.id, s]));
       const catBreakdown = (row.categories || []).map(c =>
         `<span class="inten-pill inten-${esc(c.intensity)}" style="margin:2px 4px 2px 0;">${esc(CAT_LABELS[c.category] || c.category)}: ${esc(INT_LABELS[c.intensity] || c.intensity)}</span>`
       ).join('');
+
+      let excerptHtml = '';
+      if (row.excerptLines && row.excerptLines.length) {
+        const hasRevealable = row.excerptLines.some(l => l.textRevealed && l.textRevealed !== l.textMasked);
+        excerptHtml = `
+          <div class="excerpt-box">
+            <div class="excerpt-head">
+              <strong style="font-size:13px;">Matched Dialogue Excerpt</strong>
+              ${hasRevealable ? `<label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);cursor:pointer;"><input type="checkbox" id="dr-reveal-words"> Reveal masked words <span style="opacity:.75;">(slurs stay hidden)</span></label>` : ''}
+            </div>
+            <div class="excerpt-list" id="dr-excerpt-list">${renderExcerptLinesHtml(row.excerptLines, false)}</div>
+          </div>`;
+      } else if (row.isLanguageEvent) {
+        excerptHtml = `
+          <div class="excerpt-box">
+            <strong style="font-size:13px;">Matched Dialogue Excerpt</strong>
+            <div style="font-size:12px;color:var(--muted);margin-top:4px;">
+              This saved guide was generated before matched dialogue excerpts were enabled. Click <strong>Regenerate</strong> to attach the exact flagged subtitle lines at <code>${esc(row.timeFrame)}</code>.
+            </div>
+          </div>`;
+      }
+
       const evCards = (row.evidenceIds || []).map(eid => {
         const s = srcById[eid];
-        if (!s) return `<div class="evidence-card"><code>${esc(eid)}</code> (human review record)</div>`;
-        const link = s.url && /^https?:\/\//.test(s.url)
-          ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.url)}</a>`
-          : `<code>${esc(s.url || 'internal')}</code>`;
+        if (!s) return `<div class="evidence-card" style="margin-top:8px;"><code>${esc(eid)}</code> (human review record)</div>`;
+        const clsLabel = SOURCE_CLASS_LABELS[s.sourceClass] || s.sourceClass.replace(/_/g, ' ');
+        const supLabel = SUPPORTS_LABELS[s.supports] || s.supports;
+        const checkedDate = fmtNiceDate(s.accessedAt);
+        const linkHtml = fmtSourceLink(s.url);
         return `
           <div class="evidence-card" style="margin-top:8px;">
-            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-              <strong>${esc(s.title)}</strong>
-              <span class="badge">${esc(s.sourceClass.replace(/_/g, ' '))}</span>
+            <div class="evidence-card-head">
+              <span class="evidence-card-title">${esc(s.title)}</span>
+              <span class="badge badge-sky">${esc(clsLabel)}</span>
             </div>
-            <div style="color:var(--muted);font-size:11.5px;margin:4px 0;">
-              Supports: <strong>${esc(s.supports)}</strong> · Edition: <strong>${esc(s.editionMatch)}</strong> · Accessed: ${esc(s.accessedAt)}
+            <div class="evidence-meta-row">
+              <span class="badge">Covers: ${esc(supLabel)}</span>
+              <span class="badge">Edition: ${esc(s.editionMatch)}</span>
+              ${checkedDate ? `<span class="badge">Checked ${esc(checkedDate)}</span>` : ''}
             </div>
-            <div style="word-break:break-all;font-size:11.5px;margin-bottom:4px;">${link}</div>
-            <div style="color:var(--muted);">${esc(s.summary)}</div>
+            ${fmtSourceSummaryHtml(s.summary, s.sourceClass)}
+            ${linkHtml}
           </div>`;
       }).join('');
 
+      const methodFriendly = row.detectionMethod ? String(row.detectionMethod).replace(/\+/g, ' + ').replace(/_/g, ' ') : '';
       $('dr-provenance').innerHTML = `
-        <div><strong>Category Intensities</strong><div style="margin-top:6px;">${catBreakdown}</div></div>
+        <div><strong>Category &amp; Intensity</strong><div style="margin-top:6px;">${catBreakdown}</div></div>
+        ${excerptHtml}
         ${row.reviewNote ? `<div class="alert alert-amber" style="margin:10px 0 0;"><strong>Audit Note:</strong> ${esc(row.reviewNote)}</div>` : ''}
-        ${row.detectionMethod ? `<div style="font-size:12px;color:var(--muted);margin-top:8px;">Detection method: <code>${esc(row.detectionMethod)}</code>${row.audioLanguage ? ` · Audio lang: <code>${esc(row.audioLanguage)}</code>` : ''}</div>` : ''}
-        <div style="margin-top:10px;"><strong>Supporting Evidence (${(row.evidenceIds || []).length})</strong>${evCards}</div>
+        ${methodFriendly ? `<div style="font-size:12px;color:var(--muted);margin-top:10px;">How detected: <strong>${esc(methodFriendly)}</strong>${row.audioLanguage ? ` · Language: <strong>${esc(row.audioLanguage.toUpperCase())}</strong>` : ''}</div>` : ''}
+        <div style="margin-top:12px;"><strong>Supporting Evidence (${(row.evidenceIds || []).length})</strong>${evCards}</div>
       `;
+
+      const revealToggle = $('dr-reveal-words');
+      if (revealToggle && row.excerptLines) {
+        revealToggle.addEventListener('change', () => {
+          $('dr-excerpt-list').innerHTML = renderExcerptLinesHtml(row.excerptLines, revealToggle.checked);
+        });
+      }
 
       if (row.occurrences && row.occurrences.length) {
         $('dr-occurrences').innerHTML = `

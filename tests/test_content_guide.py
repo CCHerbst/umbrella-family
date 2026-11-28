@@ -697,6 +697,43 @@ class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
                 break
             time.sleep(0.02)
 
+    def test_matched_dialogue_excerpts_mask_by_default_and_keep_slurs_redacted_and_clean_sub_summary(self):
+        srt = (
+            '1\n00:00:06,000 --> 00:00:12,000\nDo you want subtitles? -=[ ai.OpenSubtitles.com ]=-\n\n'
+            '2\n00:10:31,000 --> 00:10:33,000\nWe will call you right back.\n\n'
+            '3\n00:10:44,000 --> 00:10:46,000\nI will be goddamned.\n\n'
+            '4\n00:10:49,000 --> 00:10:52,000\nTreasure hunter Brock Lovett is on TV.\n\n'
+            '5\n00:15:00,000 --> 00:15:03,000\nHe yelled a faggot slur.\n'
+        )
+        res = language_detector.detect_language_events(srt, evidence_id='src_01', edition_match='probable')
+        rel_row = next(e for e in res['events'] if e['primaryCategory'] == 'religious_disrespect')
+        self.assertTrue(rel_row.get('excerptLines'))
+        match_line = next(l for l in rel_row['excerptLines'] if l['isMatch'])
+        self.assertEqual(match_line['time'], '00:10:44')
+        self.assertNotIn('goddamned', match_line['textMasked'].lower())
+        self.assertIn('g********', match_line['textMasked'])
+        self.assertIn('goddamned', match_line['textRevealed'].lower())
+        # Surrounding context cues included cleanly!
+        self.assertTrue(any('call you right back' in l['textMasked'] for l in rel_row['excerptLines']))
+
+        # Slurs MUST remain [slur redacted] even in textRevealed!
+        slur_row = next(e for e in res['events'] if e['primaryCategory'] == 'slurs')
+        slur_line = next(l for l in slur_row['excerptLines'] if l['isMatch'])
+        self.assertNotIn('faggot', slur_line['textMasked'].lower())
+        self.assertNotIn('faggot', slur_line['textRevealed'].lower())
+        self.assertIn('[slur redacted]', slur_line['textRevealed'])
+
+        # Subtitle evidence summary must be clean & human-readable (no raw SRT timestamps or ad banner!)
+        ev = evidence.gather_evidence(
+            {'id': 'tt0120338', 'imdb': 'tt0120338', 'title': 'Titanic', 'type': 'movie'},
+            evidence_assets=[{'kind': 'subtitle', 'title': 'Titanic.srt', 'text': srt}],
+            fetch_subtitles=False,
+        )
+        sub_src = ev['sources'][0]
+        self.assertNotIn('OpenSubtitles', sub_src['summary'])
+        self.assertNotIn('-->', sub_src['summary'])
+        self.assertIn('4 timed dialogue cues', sub_src['summary'])
+
 
 if __name__ == '__main__':
     unittest.main()

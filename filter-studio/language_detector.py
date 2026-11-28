@@ -15,6 +15,8 @@ import re
 
 from guide_schema import (
     INTENSITY_RANK,
+    format_dialogue_excerpt_line,
+    format_hms,
     format_time_frame,
     sanitize_clinical_text,
 )
@@ -238,11 +240,27 @@ def scan_cues_for_language(cues, custom_lexicon=None):
         ctx_start = max(0, idx - 2)
         ctx_end = min(len(cues), idx + 3)
         # Only pull nearby dialogue cues within ±15s so an unrelated scene doesn't bleed context
-        nearby = [
-            cues[i]['text'] for i in range(ctx_start, ctx_end)
+        nearby_cues = [
+            cues[i] for i in range(ctx_start, ctx_end)
             if abs(cues[i]['startSeconds'] - cue['startSeconds']) <= 15.0
+            and not _SUBTITLE_AD_RE.search(cues[i]['text'])
         ]
-        ctx_window = ' | '.join(nearby or [text])
+        ctx_window = ' | '.join([c['text'] for c in nearby_cues] or [text])
+
+        # Capture tight human-readable surrounding lines (1 cue before, match, 1 cue after within ±20s)
+        excerpt_raw = []
+        for off in (-1, 0, 1):
+            j = idx + off
+            if 0 <= j < len(cues):
+                c_adj = cues[j]
+                if off == 0 or (abs(c_adj['startSeconds'] - cue['startSeconds']) <= 20.0
+                                and not _SUBTITLE_AD_RE.search(c_adj['text'])):
+                    excerpt_raw.append({
+                        'cueIndex': c_adj['index'],
+                        'time': format_hms(int(c_adj['startSeconds'])),
+                        'text': c_adj['text'],
+                        'isMatch': (off == 0),
+                    })
 
         matches_for_cue = []
         for subtype, lvl, pat in compiled:
@@ -257,6 +275,7 @@ def scan_cues_for_language(cues, custom_lexicon=None):
                 'endSeconds': max(int(cue['startSeconds']) + 1, int(round(cue['endSeconds']))),
                 'cueText': text,
                 'contextWindow': ctx_window,
+                'excerptRaw': excerpt_raw,
                 'matchedTerm': '[censored]',
                 'proposedSubtype': 'profanity',
                 'proposedIntensity': 'moderate',
@@ -278,6 +297,7 @@ def scan_cues_for_language(cues, custom_lexicon=None):
                 'endSeconds': max(int(cue['startSeconds']) + 1, int(round(cue['endSeconds']))),
                 'cueText': text,
                 'contextWindow': ctx_window,
+                'excerptRaw': excerpt_raw,
                 'matchedTerm': term,
                 'proposedSubtype': subtype,
                 'proposedIntensity': lvl,
@@ -366,6 +386,8 @@ def detect_language_events(
             'detectionMethod': method,
             'reason': reason,
             'cueIndex': cand['cueIndex'],
+            'matchedTerm': cand.get('matchedTerm'),
+            'excerptRaw': cand.get('excerptRaw') or [],
         })
 
     # Sort chronologically and group closely spaced occurrences (while preserving individual occurrences!)
@@ -432,6 +454,29 @@ def detect_language_events(
         confidence = 'high' if confs == {'high'} else ('low' if 'low' in confs else 'medium')
         methods = sorted({it['detectionMethod'] for it in items})
 
+        # Build deduplicated, chronologically ordered dialogue excerpt lines for "Why this rating?"
+        by_cue_idx = {}
+        for it in items:
+            mterm = it.get('matchedTerm')
+            for raw_ln in it.get('excerptRaw') or []:
+                cidx = raw_ln['cueIndex']
+                prev_ln = by_cue_idx.get(cidx)
+                is_m = bool(raw_ln.get('isMatch')) or (prev_ln['isMatch'] if prev_ln else False)
+                masked_txt = format_dialogue_excerpt_line(
+                    raw_ln['text'], matched_term=mterm if is_m else None, reveal_non_slurs=False,
+                )
+                revealed_txt = format_dialogue_excerpt_line(
+                    raw_ln['text'], matched_term=None, reveal_non_slurs=True,
+                )
+                if prev_ln is None or is_m:
+                    by_cue_idx[cidx] = {
+                        'time': raw_ln['time'],
+                        'textMasked': masked_txt,
+                        'textRevealed': revealed_txt,
+                        'isMatch': is_m,
+                    }
+        excerpt_lines = [by_cue_idx[k] for k in sorted(by_cue_idx)[:7]]
+
         grouped_events.append({
             'id': 'lang_%04d' % g_idx,
             'startSeconds': grp['startSeconds'],
@@ -452,6 +497,7 @@ def detect_language_events(
             'languageSubtype': primary,
             'audioLanguage': audio_language,
             'detectionMethod': '+'.join(methods)[:60],
+            'excerptLines': excerpt_lines,
             'occurrences': [
                 {
                     'startSeconds': it['startSeconds'],
