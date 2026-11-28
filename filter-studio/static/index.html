@@ -775,28 +775,6 @@
           </div>
         </details>
 
-        <details class="ref-box" id="g-keys-box">
-          <summary>Optional Session API Keys (if not set in Railway environment variables — never stored on disk)</summary>
-          <div class="grid-2" style="margin-top:10px;">
-            <div>
-              <label class="field-label" for="g-or-key">OpenRouter API Key (<code>sk-or-v1-...</code>)</label>
-              <input class="input" id="g-or-key" type="password" placeholder="Optional override for OPENROUTER_API_KEY">
-            </div>
-            <div>
-              <label class="field-label" for="g-tmdb-key">Free TMDB API Key (optional)</label>
-              <input class="input" id="g-tmdb-key" type="password" placeholder="Optional override for TMDB_API_KEY">
-            </div>
-            <div>
-              <label class="field-label" for="g-subdl-key">Free SubDL API Key (optional — 50 downloads/day)</label>
-              <input class="input" id="g-subdl-key" type="password" placeholder="Optional override for SUBDL_API_KEY">
-            </div>
-            <div>
-              <label class="field-label" for="g-os-key">OpenSubtitles.com API Key (optional — backup/VIP)</label>
-              <input class="input" id="g-os-key" type="password" placeholder="Optional override for OPENSUBTITLES_API_KEY">
-            </div>
-          </div>
-        </details>
-
         <div class="toolbar" style="margin-top:14px;">
           <button class="btn btn-primary" id="g-generate-btn" type="button">Generate Content Guide</button>
           <button class="btn btn-danger hidden" id="g-cancel-btn" type="button">Cancel Job</button>
@@ -1465,17 +1443,9 @@
       });
     });
 
-    // --- API helper (attaches optional session key headers without persisting them) ---
+    // --- API helper ---
     const api = async (url, opts = {}) => {
       const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-      const orKey = $('g-or-key')?.value?.trim();
-      const tmdbKey = $('g-tmdb-key')?.value?.trim();
-      const subdlKey = $('g-subdl-key')?.value?.trim();
-      const osKey = $('g-os-key')?.value?.trim();
-      if (orKey) headers['X-OpenRouter-Key'] = orKey;
-      if (tmdbKey) headers['X-TMDB-Key'] = tmdbKey;
-      if (subdlKey) headers['X-SubDL-Key'] = subdlKey;
-      if (osKey) headers['X-OpenSubtitles-Key'] = osKey;
       const res = await fetch(url, { ...opts, headers });
       const ct = res.headers.get('content-type') || '';
       const data = ct.includes('application/json') ? await res.json() : await res.text();
