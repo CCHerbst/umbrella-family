@@ -169,6 +169,21 @@ Validation uses synthetic provider responses and mocked Kodi UI. A real account/
 key integration test, provider quota/error behavior, and FireStick remote/device
 validation are still required before publishing this feature. Beta 10 stays unchanged.
 
+### Auto-CC word filter & sanitized closed-caption tracks (beta 20)
+
+Filter configured profanity on **any movie or TV episode**—even when CleanStream and VideoSkip have zero entries—using look-ahead closed captions before playback begins:
+
+- **Auto-CC word filter** (in the pre-playback chooser, or selectable as **Preferred filter source** in settings): automatically fetches synchronized captions in order:
+  1. **Embedded MP4 `tx3g`/`mov_text` closed captions** over bounded HTTP `Range` requests (pure Python, zero `ffmpeg`, zero external account, works identically on Fire TV Stick and desktop).
+  2. **Embedded MKV / stream text closed captions** (`S_TEXT/UTF8`, `ASS`, `WebVTT`) via local `ffmpeg` on macOS/desktop or the optional LAN Align Server (`POST /subtitles/extract`) on Fire TV Stick. Bitmap-only subtitles (Blu-ray PGS / DVD VobSub) are rejected with an actionable message rather than failing silently.
+  3. **OpenSubtitles `[HASH MATCH]` captions** when credentials are configured, matching the playing stream's 64-bit OpenSubtitles binary file hash.
+  4. **Explicit local `.srt`/`.vtt` fallback** (fail-closed if declined or cancelled).
+- **Sanitized CC track (`Sanitized closed-caption (CC) track mode`):** generates a clean temporary SRT in `special://temp/` before playback starts and loads it via Kodi's `player.setSubtitles(...)` (cleaning up on session close) so blocked words **never flash on screen**:
+  - **Blank matched captions** (default): drops matched cues completely from the displayed caption track and silences the audio for the cue interval.
+  - **Mask blocked words with `****`:** replaces only the matched words/phrases with `****` (including multi-word phrases split across line breaks) and keeps captions readable on screen during pure CC/subtitle playback while muting audio.
+  - **Off:** keeps legacy mute-only subtitle hiding (`showSubtitles(False)` during mute intervals).
+- **Caveats:** Auto-CC filters **spoken dialogue only** (not visual scenes), silences the full matched caption phrase interval, and still requires adult review before playback. Missing, paraphrased, or mistimed captions can miss spoken words.
+
 ### Tier 3 audio alignment & optional LAN companion server (beta 19)
 
 For recordings without matching subtitles (or to align CleanStream/EDL/VideoSkip filters across completely different rips regardless of resolution, HDR, cropping, or Android `RenderCapture` limitations):

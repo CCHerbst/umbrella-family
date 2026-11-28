@@ -6636,3 +6636,27 @@ msgstr ""
 msgctxt "#40970"
 msgid "Optional bearer token matching ALIGN_TOKEN on your self-hosted Align Server. Excluded from preference backups."
 msgstr ""
+
+msgctxt "#40971"
+msgid "Auto-CC word filter (embedded CC / hash-matched subtitles)"
+msgstr ""
+
+msgctxt "#40972"
+msgid "Sanitized closed-caption (CC) track mode"
+msgstr ""
+
+msgctxt "#40973"
+msgid "Generates a clean temporary SRT track before playback starts so blocked words never flash in Kodi captions. Blank matched captions removes the cue completely; Mask replaces only blocked words with **** while keeping captions readable."
+msgstr ""
+
+msgctxt "#40974"
+msgid "Off (hide Kodi captions during mute only)"
+msgstr ""
+
+msgctxt "#40975"
+msgid "Blank matched captions (load sanitized CC file)"
+msgstr ""
+
+msgctxt "#40976"
+msgid "Mask blocked words with **** (keep CC readable)"
+msgstr ""

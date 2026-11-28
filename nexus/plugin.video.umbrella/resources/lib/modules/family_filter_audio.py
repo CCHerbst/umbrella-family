@@ -17,8 +17,9 @@ import struct
 import subprocess
 from urllib.parse import parse_qsl, urlsplit
 
-from resources.lib.modules.family_filters import FilterError, MAX_SECONDS, number
+from resources.lib.modules.family_filters import FilterError, MAX_BYTES, MAX_SECONDS, number
 from resources.lib.modules.family_filter_sync import (
+    ISO639_1_TO_2,
     SAFE_STREAM_HEADERS,
     parse_subtitle_cues,
     snap_fps_ratio,
@@ -723,3 +724,53 @@ def align_stream_to_audio_anchors(stream_url, ref_anchors, server_url='', token=
         pcm = probe_audio_window_ffmpeg(stream_url, probe_start, duration_sec=probe_dur, ffmpeg_bin=ffmpeg_bin)
         target_windows.append(extract_audio_fingerprint(pcm, base_time=probe_start))
     return align_audio_fingerprints(ref_anchors, target_windows)
+
+
+def extract_embedded_subtitles_ffmpeg(stream_url, language='en', ffmpeg_bin=None, timeout=45):
+    """Extract an embedded text subtitle/CC track (MKV SRT/ASS, MP4 mov_text) as SRT via ffmpeg."""
+    binary = ffmpeg_bin or find_ffmpeg()
+    if not binary:
+        raise FilterError('Local ffmpeg is not installed; configure a LAN Align Server or use OpenSubtitles')
+    url, headers = _split_kodi_stream_url(stream_url)
+    base_lang = str(language or 'en').strip().lower().split('-')[0]
+    iso2_candidates = ISO639_1_TO_2.get(base_lang, (base_lang,))
+    map_specs = ['0:s:m:language:%s' % code for code in iso2_candidates] + ['0:s:0']
+    last_err = 'No embedded text closed-caption track could be extracted from this stream'
+    for map_spec in map_specs:
+        cmd = [
+            binary, '-hide_banner', '-loglevel', 'error', '-nostdin',
+            '-protocol_whitelist', 'http,https,tcp,tls,crypto',
+        ]
+        if headers:
+            hdr_blob = ''.join('%s: %s\r\n' % (k, v) for k, v in headers.items())
+            cmd.extend(['-headers', hdr_blob])
+        cmd.extend(['-i', url, '-vn', '-an', '-dn', '-map', map_spec, '-f', 'srt', 'pipe:1'])
+        try:
+            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, check=False)
+        except subprocess.TimeoutExpired:
+            raise FilterError('Embedded CC extraction timed out on this stream') from None
+        except OSError:
+            raise FilterError('Could not launch local ffmpeg for embedded CC extraction') from None
+        if proc.returncode == 0 and proc.stdout:
+            if len(proc.stdout) > MAX_BYTES:
+                raise FilterError('Extracted subtitle track exceeds 2 MiB limit')
+            try:
+                text = proc.stdout.decode('utf-8-sig')
+            except UnicodeError:
+                raise FilterError('Extracted subtitle track is not valid UTF-8 text') from None
+            if '-->' in text:
+                return {'srt': text, 'language': base_lang, 'source': 'Embedded stream CC'}
+        err_text = (proc.stderr or b'').decode('utf-8', 'ignore').lower()
+        if any(hint in err_text for hint in ('pgs', 'hdmv', 'dvd_subtitle', 'vobsub', 'bitmap')):
+            last_err = 'Embedded subtitles are bitmap images (PGS/VobSub), not text CC; use OpenSubtitles [HASH MATCH]'
+    raise FilterError(last_err)
+
+
+def extract_embedded_subtitles(stream_url, language='en', server_url='', token='', request=None, ffmpeg_bin=None):
+    """Extract embedded text CC via LAN Align Server (Fire TV) or local ffmpeg (desktop)."""
+    if server_url and str(server_url).strip():
+        return _post_companion(server_url, '/subtitles/extract', {
+            'stream_url': stream_url,
+            'language': str(language or 'en'),
+        }, token=token, request=request, timeout=(3.0, 60.0))
+    return extract_embedded_subtitles_ffmpeg(stream_url, language=language, ffmpeg_bin=ffmpeg_bin)

@@ -14,7 +14,7 @@ import xbmcvfs
 from resources.lib.modules import control
 from resources.lib.modules.family_filters import (CATEGORIES, MAX_BYTES, FilterError, PlaybackFilter,
                                                   compile_timeline, merge_timelines, number, parse_file,
-                                                  skip_target, subtitle_mutes, subtitle_vocabulary)
+                                                  sanitize_subtitles, skip_target, subtitle_mutes, subtitle_vocabulary)
 from resources.lib.modules.family_filter_timing import (alignment_offset, audio_anchor_key, episode_number,
     forget_alignment, forget_timing, read_alignment, read_audio_anchors, read_timing, save_alignment,
     save_audio_anchors, save_timing, timing_key, validate_identity)
@@ -234,6 +234,102 @@ def audio_anchor_align_or_capture(url, data, cache_path, anchor_key, stream_info
     return 'captured', None
 
 
+def load_auto_cc(player, url, stream_info=None):
+    """Look-ahead CC word filter: embedded MP4/MKV CC -> OpenSubtitles [HASH MATCH] -> local file.
+
+    Works for any movie or TV episode even when CleanStream and VideoSkip have no entry.
+    Never silently starts unfiltered playback if captions cannot be obtained.
+    """
+    words = control.setting('family.words') or ''
+    subtitle_vocabulary(words)  # Fail fast if word list is empty/invalid.
+    language = (control.setting('family.subtitle_language') or 'en').strip().lower()
+    raw_text = None
+    source_label = None
+    edition_label = None
+    extra_meta = {}
+    path_lower = url.split('|', 1)[0].lower()
+
+    # 1. Pure-Python embedded MP4 closed captions (zero ffmpeg, zero account needed).
+    is_mp4 = (isinstance(stream_info, dict) and stream_info.get('container') == 'mp4') or path_lower.endswith(('.mp4', '.m4v'))
+    if is_mp4:
+        from resources.lib.modules.family_filter_sync import extract_mp4_subtitles
+        progress = control.progressDialog
+        progress.create('Auto-CC word filter', 'Reading embedded MP4 closed captions...')
+        try:
+            mp4_cc = extract_mp4_subtitles(url, language=language)
+        finally:
+            progress.close()
+        if mp4_cc and mp4_cc.get('srt'):
+            raw_text = mp4_cc['srt']
+            source_label = 'Embedded MP4 CC word filter'
+            edition_label = 'Embedded in this exact stream (synchronized)'
+            extra_meta = {'filename': 'Embedded MP4 CC (%s)' % mp4_cc.get('codec', 'tx3g'),
+                          'language': mp4_cc.get('language', language), 'embedded_cc': True}
+
+    # 2. Embedded MKV/stream text CC via local ffmpeg or configured LAN Align Server.
+    if raw_text is None and _audio_sync_configured():
+        tracks = stream_info.get('subtitle_tracks') if isinstance(stream_info, dict) else None
+        text_codecs = ('S_TEXT/UTF8', 'S_TEXT/ASS', 'S_TEXT/SSA', 'S_TEXT/WEBVTT', 'tx3g', 'text')
+        has_text_track = (not tracks) or any(
+            any(tc.lower() in str(t.get('codec', '')).lower() for tc in text_codecs) for t in tracks
+        )
+        if has_text_track:
+            from resources.lib.modules.family_filter_audio import extract_embedded_subtitles
+            server_url = (control.setting('family.align_server') or '').strip()
+            token = control.setting('family.align_token') or ''
+            progress = control.progressDialog
+            progress.create('Auto-CC word filter', 'Extracting embedded text closed captions from stream...')
+            try:
+                extracted = extract_embedded_subtitles(url, language=language, server_url=server_url, token=token)
+                if extracted and extracted.get('srt'):
+                    raw_text = extracted['srt']
+                    source_label = 'Embedded stream CC word filter'
+                    edition_label = 'Embedded in this exact stream (synchronized)'
+                    extra_meta = {'filename': 'Embedded stream CC', 'language': extracted.get('language', language),
+                                  'embedded_cc': True}
+            except FilterError:
+                pass
+            finally:
+                progress.close()
+
+    if raw_text is not None:
+        result = subtitle_mutes(raw_text, words)
+        result['source'] = source_label
+        result['metadata'].update(extra_meta)
+        result['metadata']['edition'] = edition_label
+        result['raw_text'] = raw_text
+        return result
+
+    # 3. OpenSubtitles [HASH MATCH] lookup (works on Fire TV for movies & TV episodes without filter entries).
+    has_os_creds = all(str(control.setting(k) or '').strip() for k in (
+        'family.subtitle_api_key', 'opensubsusername', 'opensubspassword'))
+    if has_os_creds:
+        from resources.lib.modules.family_filter_subtitles import retrieve, SubtitleCancelled
+        try:
+            return retrieve(player, url, control, stream_info=stream_info)
+        except SubtitleCancelled:
+            raise
+        except FilterError as error:
+            if not control.dialog.yesno(HEADING, str(error) + '\n\nChoose a local SRT/VTT file instead?'):
+                raise
+    else:
+        if not control.dialog.yesno(HEADING,
+                'No embedded text CC could be extracted directly from this stream.\n'
+                'Tip: Configure OpenSubtitles credentials (for [HASH MATCH] captions on any movie/episode) '
+                'or a LAN Align Server (for MKV embedded CC).\n\nChoose a local SRT/VTT file instead?'):
+            raise FilterError('No closed captions available; playback was not started')
+
+    filename = control.dialog.browseSingle(1, 'Choose matching SRT or WebVTT subtitles', 'files', '.srt|.vtt',
+                                           defaultt=control.setting('family.folder'))
+    if not filename:
+        raise FilterError('No subtitles selected; playback was not started')
+    local_text = read_file(filename)
+    result = subtitle_mutes(local_text, words)
+    result['metadata']['filename'] = os.path.basename(filename)
+    result['raw_text'] = local_text
+    return result
+
+
 def provider_choices(player, clean_state, video_state, audit=False):
     """Show known results and make incomplete lookups explicit."""
     choices = [('import', 'Import an EDL, VideoSkip or MCF file'),
@@ -248,6 +344,7 @@ def provider_choices(player, clean_state, video_state, audit=False):
         choices.append(('videoskip_online', 'VideoSkip - choose filters for this title'))
     elif video_state != 'missing':
         choices.append(('videoskip_online', 'VideoSkip - availability unknown; search or retry'))
+    choices.append(('auto_cc', 'Auto-CC word filter (embedded CC / hash-matched subtitles)'))
     choices.append(('edit_words', 'Edit words and phrases to silence'))
     if not audit:
         choices.append(('unfiltered', 'Play without filters (this playback only - UNFILTERED)'))
@@ -342,7 +439,8 @@ def prepare(player, url):
     control.homeWindow.clearProperty('umbrella.window_keep_alive')
     control.hide()
     choices = provider_choices(player, *cached_provider_states(player), audit=bool(audit))
-    preferred = {'1': 'cleanstream', '2': 'videoskip', '3': 'import', '4': 'subtitles', '5': 'videoskip_online'}.get(control.setting('family.preferred'))
+    preferred = {'1': 'cleanstream', '2': 'videoskip', '3': 'import', '4': 'subtitles',
+                 '5': 'videoskip_online', '6': 'auto_cc'}.get(control.setting('family.preferred'))
     if preferred:
         if preferred not in [key for key, _ in choices]:
             raise FilterError('The preferred provider is unavailable for this title. Choose Ask, VideoSkip or Import in Family Filters settings.')
@@ -370,7 +468,7 @@ def prepare(player, url):
     if control.setting('family.stream_probe') == 'true':
         from resources.lib.modules.family_filter_sync import probe_stream
         stream_info = probe_stream(url)
-    choice = 1 if provider == 'subtitles' else 0
+    choice = 1 if provider in ('subtitles', 'auto_cc') else 0
     if provider in ('import', 'videoskip'):
         filename = control.dialog.browseSingle(1, 'Choose a filter for ' + player.name, 'files',
                                                '.skp' if provider == 'videoskip' else '.edl|.mcf|.skp',
@@ -384,6 +482,8 @@ def prepare(player, url):
         data = browse(player)
     elif provider == 'subtitles':
         data = load_subtitles(player, url, stream_info=stream_info)
+    elif provider == 'auto_cc':
+        data = load_auto_cc(player, url, stream_info=stream_info)
     elif provider == 'cleanstream':
         from resources.lib.modules.family_filter_provider import fetch_cleanstream
         xbmcvfs.mkdirs(control.dataPath)
@@ -526,6 +626,23 @@ def prepare(player, url):
             summary.append('VideoSkip blur instructions are converted to full scene skips when their category is selected.')
         if metadata.get('reference'):
             summary.append('Reference landmark: %.3fs - %s' % (metadata['reference']['time'], metadata['reference']['description']))
+        sanitized_cc = None
+        cc_mode = {'1': 'hide', '2': 'mask'}.get(control.setting('family.cc_mode'))
+        if cc_mode and subtitles is not None and subtitles.get('raw_text'):
+            try:
+                sanitized = sanitize_subtitles(subtitles['raw_text'], control.setting('family.words'),
+                                               mode=cc_mode, offset=subtitle_offset, time_map=subtitle_time_map)
+                if sanitized['srt']:
+                    sanitized_cc = {
+                        'srt': sanitized['srt'],
+                        'mode': cc_mode,
+                        'hide_subtitles': (cc_mode != 'mask' or choice != 1),
+                        'kept_cues': sanitized['kept_cues'],
+                        'hidden_cues': sanitized['hidden_cues'],
+                        'masked_cues': sanitized['masked_cues'],
+                    }
+            except FilterError:
+                sanitized_cc = None
         if subtitles is not None:
             summary.append('Subtitle offset: %+.2fs' % subtitle_offset)
             submeta = subtitles['metadata']
@@ -533,11 +650,20 @@ def prepare(player, url):
                             'Subtitle file: ' + str(submeta.get('filename', 'Not supplied')),
                             'Subtitle edition: ' + str(submeta.get('edition', 'Not supplied')),
                             'Subtitle language: ' + str(submeta.get('language', 'Not supplied'))])
+            if submeta.get('embedded_cc'):
+                summary.append('Closed captions: extracted directly from this stream.')
             if submeta.get('moviehash_match'):
                 summary.append('Subtitle file hash: MATCHED this exact stream binary.')
             if 'cue_count' in submeta:
                 summary.append('Subtitle review: %d configured terms | %d distinct matches | %d / %d cues matched.' %
                                (submeta['word_count'], submeta['matched_term_count'], len(subtitles['segments']), submeta['cue_count']))
+            if sanitized_cc:
+                if sanitized_cc['mode'] == 'mask':
+                    summary.append('Sanitized CC track: masking blocked words with **** in %d cue(s) (%d total cues).' %
+                                   (sanitized_cc['masked_cues'], sanitized_cc['kept_cues']))
+                else:
+                    summary.append('Sanitized CC track: blanking %d matched cue(s) (%d clean cues kept).' %
+                                   (sanitized_cc['hidden_cues'], sanitized_cc['kept_cues']))
             summary.append('Subtitle word filtering silences whole caption intervals. Missing or mistimed captions can miss spoken words.')
         if 'unverified' in metadata:
             summary.append('Provider marks %s segments unverified.' % metadata['unverified'])
@@ -555,7 +681,8 @@ def prepare(player, url):
                              scene_offset=scene_offset, subtitle_offset=subtitle_offset, data=data, padding=padding,
                              time_map=active_map)
             if audit:
-                return SwitchableSession(player, timeline, path, rows, audit, alignment, '\n'.join(summary))
+                return SwitchableSession(player, timeline, path, rows, audit, alignment, '\n'.join(summary),
+                                         sanitized_cc=sanitized_cc)
             if remember:
                 xbmcvfs.mkdirs(control.dataPath)
                 saved_ok = save_timing(cache_path, key, scene_offset, subtitle_offset)
@@ -565,7 +692,8 @@ def prepare(player, url):
                     save_alignment(cache_path, key, scene_offset, subtitle_offset, active_map, timing_status)
                 if not saved_ok:
                     control.dialog.ok(HEADING, 'Filters are ready, but timing could not be saved. It will need checking again next time.')
-            return SwitchableSession(player, timeline, path, rows, None, alignment, '\n'.join(summary))
+            return SwitchableSession(player, timeline, path, rows, None, alignment, '\n'.join(summary),
+                                     sanitized_cc=sanitized_cc)
         if decision != 2:
             raise FilterError('Filter review cancelled; playback was not started')
         # Never overwrite global defaults. Re-review every adjusted timeline.
@@ -685,14 +813,50 @@ class Backend:
 
 
 class Session:
-    def __init__(self, player, timeline, expected_path, engine=None, review_text=''):
+    def __init__(self, player, timeline, expected_path, engine=None, review_text='', sanitized_cc=None):
         self.player, self.timeline, self.expected_path = player, timeline, expected_path
+        self.sanitized_cc = sanitized_cc
+        self._cc_path = None
+        self._cc_attached = False
         self.engine = engine if engine is not None else PlaybackFilter(timeline, Backend(player))
         self.token = uuid.uuid4().hex
         self.lock, self.done = RLock(), Event()
         self.thread = None
         self.path = None
         self.controls = PlaybackControls(self, review_text) if engine is None else None
+
+    def _attach_sanitized_cc(self):
+        """Write and load the sanitized temporary SRT so uncensored words never flash on screen."""
+        if not self.sanitized_cc or not self.sanitized_cc.get('srt'):
+            return False
+        if not self._cc_path:
+            path = 'special://temp/umbrella-family-cc-%s.srt' % self.token
+            handle = xbmcvfs.File(path, 'w')
+            try:
+                handle.write(self.sanitized_cc['srt'].encode('utf-8'))
+            finally:
+                handle.close()
+            self._cc_path = path
+        try:
+            self.player.setSubtitles(self._cc_path)
+            self._cc_attached = True
+            if isinstance(self.engine, PlaybackFilter):
+                self.engine.hide_subtitles = bool(self.sanitized_cc.get('hide_subtitles', True))
+            return True
+        except Exception:
+            self._cc_attached = False
+            if isinstance(self.engine, PlaybackFilter):
+                self.engine.hide_subtitles = True
+            return False
+
+    def _cleanup_sanitized_cc(self):
+        if self._cc_path:
+            try:
+                xbmcvfs.delete(self._cc_path)
+            except Exception:
+                pass
+            self._cc_path = None
+            self._cc_attached = False
 
     def safe_resume(self, position):
         return skip_target(self.timeline, float(position)) or position
@@ -704,6 +868,8 @@ class Session:
             self.path = self.player.getPlayingFile()
             if self.path.split('|', 1)[0] != self.expected_path:
                 raise FilterError('Player stream identity changed; filters could not be attached')
+            if isinstance(self.engine, PlaybackFilter):
+                self._attach_sanitized_cc()
             control.homeWindow.setProperty(OWNER, self.token)
             self.thread = Thread(target=self._run)
             self.thread.daemon = True
@@ -752,6 +918,7 @@ class Session:
                     log_utils.log('Family Filters: could not restore playback controls', level=log_utils.LOGWARNING)
                 finally:
                     control.homeWindow.clearProperty(OWNER)
+            self._cleanup_sanitized_cc()
         if self.thread and self.thread is not current_thread():
             self.thread.join(1)
 
@@ -1220,8 +1387,9 @@ class UnfilteredEngine:
 
 class SwitchableSession(AuditSession):
     """Change controllers without replacing playback, owner, or monitoring thread."""
-    def __init__(self, player, timeline, expected_path, rows, audit=None, alignment=None, review_text=''):
+    def __init__(self, player, timeline, expected_path, rows, audit=None, alignment=None, review_text='', sanitized_cc=None):
         super().__init__(player, timeline, expected_path, rows, audit or 'current', alignment)
+        self.sanitized_cc = sanitized_cc
         self.rows = rows
         self.mode = 'audit' if audit else 'filtered'
         self.switching = False
@@ -1304,6 +1472,8 @@ class SwitchableSession(AuditSession):
                 self.mode = target
                 self.revision += 1
                 self.pending_seek = None
+                if target == 'filtered':
+                    self._attach_sanitized_cc()
                 # Re-enabling inside a cut seeks out immediately; inside a mute silences.
                 engine.tick(self.player.getTime(), self.player.getTotalTime(), time.monotonic())
                 if target != 'audit':

@@ -289,6 +289,263 @@ def parse_mp4_header(head, tail=b''):
     return {'container': 'mp4', 'duration': duration, 'fps': fps, 'subtitle_tracks': []}
 
 
+def _mp4_lang_code(packed):
+    """Decode ISO-639-2/T 3-letter language packed into 15 bits of MP4 mdhd."""
+    c1 = ((packed >> 10) & 0x1F) + 0x60
+    c2 = ((packed >> 5) & 0x1F) + 0x60
+    c3 = (packed & 0x1F) + 0x60
+    if all(97 <= c <= 122 for c in (c1, c2, c3)):
+        return chr(c1) + chr(c2) + chr(c3)
+    return 'und'
+
+
+ISO639_1_TO_2 = {
+    'en': ('eng',), 'es': ('spa',), 'fr': ('fra', 'fre'), 'de': ('deu', 'ger'),
+    'it': ('ita',), 'pt': ('por',), 'nl': ('nld', 'dut'), 'pl': ('pol',),
+    'ru': ('rus',), 'ja': ('jpn',), 'ko': ('kor',), 'zh': ('zho', 'chi'),
+}
+
+
+def parse_mp4_subtitle_tracks(blob):
+    """Parse MP4 moov atom for embedded text subtitle tracks (tx3g/mov_text) and sample locations."""
+    moov_bounds = None
+    for btype, bstart, bend in _iter_mp4_boxes(blob, 0, len(blob)):
+        if btype == b'moov':
+            moov_bounds = (bstart, bend)
+            break
+    if moov_bounds is None:
+        idx = blob.find(b'moov')
+        if idx >= 4:
+            size = struct.unpack('>I', blob[idx - 4:idx])[0]
+            if 8 <= size <= len(blob) - (idx - 4):
+                moov_bounds = (idx + 4, idx - 4 + size)
+    if moov_bounds is None:
+        return []
+    tracks = []
+    for btype, bstart, bend in _iter_mp4_boxes(blob, moov_bounds[0], moov_bounds[1]):
+        if btype != b'trak':
+            continue
+        for ttype, tstart, tend in _iter_mp4_boxes(blob, bstart, bend):
+            if ttype != b'mdia':
+                continue
+            handler, timescale, lang = b'', 0, 'und'
+            stts_entries, stsz_sizes, stsc_entries, chunk_offsets, codec = [], [], [], [], ''
+            for mtype, mstart, mend in _iter_mp4_boxes(blob, tstart, tend):
+                if mtype == b'hdlr' and mend - mstart >= 12:
+                    handler = blob[mstart + 8:mstart + 12]
+                elif mtype == b'mdhd' and mend - mstart >= 24:
+                    ver = blob[mstart]
+                    if ver == 0 and mend - mstart >= 22:
+                        timescale = struct.unpack('>I', blob[mstart + 12:mstart + 16])[0]
+                        lang = _mp4_lang_code(struct.unpack('>H', blob[mstart + 20:mstart + 22])[0])
+                    elif ver == 1 and mend - mstart >= 34:
+                        timescale = struct.unpack('>I', blob[mstart + 20:mstart + 24])[0]
+                        lang = _mp4_lang_code(struct.unpack('>H', blob[mstart + 32:mstart + 34])[0])
+                elif mtype == b'minf':
+                    for ntype, nstart, nend in _iter_mp4_boxes(blob, mstart, mend):
+                        if ntype != b'stbl':
+                            continue
+                        for stype, sstart, send in _iter_mp4_boxes(blob, nstart, nend):
+                            if stype == b'stsd' and send - sstart >= 16:
+                                codec = blob[sstart + 12:sstart + 16].decode('ascii', 'ignore')
+                            elif stype == b'stts' and send - sstart >= 8:
+                                count = min(20000, struct.unpack('>I', blob[sstart + 4:sstart + 8])[0])
+                                p = sstart + 8
+                                for _ in range(count):
+                                    if p + 8 > send:
+                                        break
+                                    stts_entries.append(struct.unpack('>II', blob[p:p + 8]))
+                                    p += 8
+                            elif stype == b'stsz' and send - sstart >= 12:
+                                fixed, count = struct.unpack('>II', blob[sstart + 4:sstart + 12])
+                                count = min(20000, count)
+                                if fixed > 0:
+                                    stsz_sizes = [fixed] * count
+                                else:
+                                    p = sstart + 12
+                                    for _ in range(count):
+                                        if p + 4 > send:
+                                            break
+                                        stsz_sizes.append(struct.unpack('>I', blob[p:p + 4])[0])
+                                        p += 4
+                            elif stype == b'stsc' and send - sstart >= 8:
+                                count = min(20000, struct.unpack('>I', blob[sstart + 4:sstart + 8])[0])
+                                p = sstart + 8
+                                for _ in range(count):
+                                    if p + 12 > send:
+                                        break
+                                    stsc_entries.append(struct.unpack('>III', blob[p:p + 12]))
+                                    p += 12
+                            elif stype == b'stco' and send - sstart >= 8:
+                                count = min(20000, struct.unpack('>I', blob[sstart + 4:sstart + 8])[0])
+                                p = sstart + 8
+                                for _ in range(count):
+                                    if p + 4 > send:
+                                        break
+                                    chunk_offsets.append(struct.unpack('>I', blob[p:p + 4])[0])
+                                    p += 4
+                            elif stype == b'co64' and send - sstart >= 8:
+                                count = min(20000, struct.unpack('>I', blob[sstart + 4:sstart + 8])[0])
+                                p = sstart + 8
+                                for _ in range(count):
+                                    if p + 8 > send:
+                                        break
+                                    chunk_offsets.append(struct.unpack('>Q', blob[p:p + 8])[0])
+                                    p += 8
+            if handler in (b'sbtl', b'text') and codec in ('tx3g', 'text') and timescale > 0 and stsz_sizes and chunk_offsets:
+                # Expand timing & byte positions for each sample.
+                deltas = []
+                for sc, sd in stts_entries:
+                    deltas.extend([sd] * min(sc, 20000 - len(deltas)))
+                    if len(deltas) >= len(stsz_sizes):
+                        break
+                samples = []
+                cur_t = 0
+                sample_idx = 0
+                n_chunks = len(chunk_offsets)
+                for ci in range(n_chunks):
+                    chunk_num = ci + 1
+                    spc = 1
+                    for first_c, per_c, _ in stsc_entries:
+                        if first_c <= chunk_num:
+                            spc = per_c
+                        else:
+                            break
+                    byte_off = chunk_offsets[ci]
+                    for _ in range(spc):
+                        if sample_idx >= len(stsz_sizes) or sample_idx >= len(deltas):
+                            break
+                        sz = stsz_sizes[sample_idx]
+                        dt = deltas[sample_idx]
+                        if 3 <= sz <= 8192 and dt > 0:
+                            samples.append((cur_t / float(timescale), (cur_t + dt) / float(timescale), byte_off, sz))
+                        cur_t += dt
+                        byte_off += sz
+                        sample_idx += 1
+                if samples:
+                    tracks.append({'language': lang, 'codec': codec, 'samples': samples})
+    return tracks
+
+
+def _format_srt_time(seconds):
+    ms = int(round(max(0.0, float(seconds)) * 1000.0))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return '%02d:%02d:%02d,%03d' % (h, m, s, ms)
+
+
+def extract_mp4_subtitles(stream_url, language='en', request=None, timeout=(2.5, 4.5)):
+    """Pure-Python HTTP Range extraction of embedded MP4 tx3g/mov_text closed captions.
+
+    Reads only the moov metadata + coalesced subtitle sample byte ranges (never the
+    video/audio payload). Returns {'srt': str, 'language': str, 'codec': str} or None.
+    """
+    url, base_headers = _parse_stream_url(stream_url)
+    if not url:
+        return None
+    session = None
+    if request is None:
+        try:
+            from requests import Session
+            session = Session()
+            session.trust_env = False
+            request = session.request
+        except Exception:
+            return None
+
+    def fetch_range(start, end):
+        headers = dict(base_headers)
+        headers['Range'] = 'bytes=%d-%d' % (start, end)
+        resp = None
+        try:
+            resp = request('GET', url, headers=headers, timeout=timeout, stream=True, allow_redirects=True)
+            if resp.status_code != 206:
+                return None, None
+            cr = resp.headers.get('Content-Range', '')
+            match = re.match(r'^bytes\s+(\d+)-(\d+)/(\d+)$', cr.strip())
+            total_size = int(match.group(3)) if match else None
+            return _read_bounded(resp, end - start + 1), total_size
+        finally:
+            if resp is not None:
+                resp.close()
+
+    try:
+        head, total = fetch_range(0, 262143)
+        if not head or len(head) < 12 or head[4:8] != b'ftyp':
+            return None
+        tracks = parse_mp4_subtitle_tracks(head)
+        if not tracks and total:
+            # Scan top-level MP4 boxes to locate a larger (>256 KiB) moov at head or after mdat.
+            moov_blob = None
+            pos = 0
+            while pos + 8 <= len(head):
+                box_size = struct.unpack('>I', head[pos:pos + 4])[0]
+                box_type = head[pos + 4:pos + 8]
+                if box_size == 1 and pos + 16 <= len(head):
+                    box_size = struct.unpack('>Q', head[pos + 8:pos + 16])[0]
+                elif box_size == 0:
+                    box_size = total - pos
+                if box_size < 8:
+                    break
+                if box_type == b'moov' and pos + box_size > len(head) and box_size <= 4 * 1024 * 1024:
+                    moov_blob, _ = fetch_range(pos, min(total - 1, pos + box_size - 1))
+                    break
+                if box_type == b'mdat' and pos + box_size < total and (total - (pos + box_size)) <= 4 * 1024 * 1024:
+                    moov_blob, _ = fetch_range(pos + box_size, total - 1)
+                    break
+                pos += box_size
+            if moov_blob:
+                tracks = parse_mp4_subtitle_tracks(moov_blob)
+            elif total > 262144:
+                tail_start = max(0, total - 524288)
+                tail, _ = fetch_range(tail_start, total - 1)
+                if tail:
+                    tracks = parse_mp4_subtitle_tracks(tail)
+        if not tracks:
+            return None
+        wanted = ISO639_1_TO_2.get(str(language or 'en').lower().split('-')[0], (str(language or 'en').lower(),))
+        track = next((t for t in tracks if t['language'] in wanted), None) or tracks[0]
+        samples = sorted(track['samples'], key=lambda item: item[2])
+        # Coalesce nearby subtitle byte ranges (up to 64 KiB gap, max 16 requests, <= 2 MiB total).
+        groups = []
+        for s_start, s_end, off, sz in samples:
+            if groups and off - groups[-1][1] <= 65536 and (off + sz - groups[-1][0]) <= 262144:
+                groups[-1][1] = max(groups[-1][1], off + sz)
+                groups[-1][2].append((s_start, s_end, off, sz))
+            else:
+                groups.append([off, off + sz, [(s_start, s_end, off, sz)]])
+        if len(groups) > 16 or sum(g[1] - g[0] for g in groups) > MAX_BYTES:
+            return None
+        cues = []
+        for g_start, g_end, items in groups:
+            raw, _ = fetch_range(g_start, g_end - 1)
+            if not raw:
+                return None
+            for s_start, s_end, off, sz in items:
+                rel = off - g_start
+                chunk = raw[rel:rel + sz]
+                if len(chunk) < 2:
+                    continue
+                tlen = struct.unpack('>H', chunk[:2])[0]
+                if tlen == 0 or 2 + tlen > len(chunk):
+                    continue
+                text = chunk[2:2 + tlen].decode('utf-8', 'ignore').strip()
+                if text:
+                    cues.append((s_start, s_end, text))
+        if not cues:
+            return None
+        cues.sort(key=lambda c: c[0])
+        srt = '\n\n'.join('%d\n%s --> %s\n%s' % (i + 1, _format_srt_time(a), _format_srt_time(b), txt)
+                          for i, (a, b, txt) in enumerate(cues)) + '\n'
+        return {'srt': srt, 'language': track['language'], 'codec': track['codec'], 'cue_count': len(cues)}
+    except Exception:
+        return None
+    finally:
+        if session is not None:
+            session.close()
+
+
 def _parse_stream_url(stream_url):
     raw_url, sep, pipe = str(stream_url or '').partition('|')
     parsed = urlsplit(raw_url)

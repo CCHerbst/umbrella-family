@@ -80,6 +80,9 @@ def handle_rpc(path, payload, allow_private=False, ffmpeg_bin=None):
         search_pad = min(90.0, max(10.0, float(payload.get('search_pad', 60.0))))
         return audio.align_stream_to_audio_anchors(
             stream_url, anchors, search_pad=search_pad, ffmpeg_bin=ffmpeg_bin)
+    if path == '/subtitles/extract':
+        language = str(payload.get('language') or 'en').strip()[:16]
+        return audio.extract_embedded_subtitles_ffmpeg(stream_url, language=language, ffmpeg_bin=ffmpeg_bin)
     raise FilterError('Unknown endpoint')
 
 

@@ -118,6 +118,7 @@ family.padding
 family.mute
 family.subtitles
 family.subtitle_source
+family.cc_mode
 family.subtitle_language
 family.words
 family.nudity

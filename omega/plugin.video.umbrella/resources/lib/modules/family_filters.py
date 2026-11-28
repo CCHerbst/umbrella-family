@@ -279,6 +279,91 @@ def subtitle_mutes(text, words):
         'word_count': len(vocabulary), 'matched_term_count': len(matched_terms)})
 
 
+def _srt_clock(seconds):
+    ms = int(round(max(0.0, float(seconds)) * 1000.0))
+    hours, ms = divmod(ms, 3600000)
+    minutes, ms = divmod(ms, 60000)
+    secs, ms = divmod(ms, 1000)
+    return '%02d:%02d:%02d,%03d' % (hours, minutes, secs, ms)
+
+
+def sanitize_subtitles(text, words, mode='hide', offset=0.0, time_map=None):
+    """Build a sanitized SRT file hiding matched cues or masking blocked words with ****.
+
+    Applies the exact same literal word-boundary matching and timing map as
+    subtitle_mutes/compile_timeline so captions stay aligned and never flash
+    uncensored words on screen.
+    """
+    if mode not in ('hide', 'mask'):
+        raise FilterError('Unsupported CC sanitization mode')
+    if len(text.encode('utf-8')) > MAX_BYTES:
+        raise FilterError('Subtitle file exceeds 2 MiB')
+    offset = number(offset, -3600, 3600)
+    vocabulary = subtitle_vocabulary(words)
+    ordered = sorted(set(vocabulary), key=len, reverse=True)
+    pattern = re.compile(r'(?i)(?<!\w)(?:' + '|'.join(re.escape(word) for word in ordered) + r')(?!\w)')
+    from html import unescape
+    cleaned = text.lstrip('\ufeff').replace('\r\n', '\n').strip()
+    is_vtt = cleaned.startswith('WEBVTT')
+    if is_vtt and 'X-TIMESTAMP-MAP' in cleaned:
+        raise FilterError('Segmented WebVTT timestamp maps are not supported; export a full-video subtitle file')
+    blocks = re.split(r'\n\s*\n', cleaned)
+    if is_vtt:
+        header = blocks.pop(0).splitlines()
+        if not re.fullmatch(r'WEBVTT(?:[ \t].*)?', header[0]) or any('-->' in line for line in header):
+            raise FilterError('Invalid WebVTT header')
+    out_blocks = []
+    hidden_cues = 0
+    masked_cues = 0
+    for block in blocks:
+        lines = block.splitlines()
+        if is_vtt and lines and (lines[0] in ('STYLE', 'REGION', 'NOTE') or lines[0].startswith(('NOTE ', 'NOTE\t'))):
+            continue
+        if lines and (lines[0].strip().isdigit() or (is_vtt and '-->' not in lines[0])):
+            lines.pop(0)
+        if len(lines) < 2:
+            continue
+        times = lines.pop(0).split('-->')
+        if len(times) != 2:
+            continue
+        if is_vtt:
+            fields = times[1].strip().split()
+            if not fields:
+                continue
+            times[1] = fields[0]
+        start = map_time(timestamp(times[0].strip()), time_map) + offset
+        end = map_time(timestamp(times[1].strip()), time_map) + offset
+        if end <= 0 or end <= start:
+            continue
+        display_lines = [unescape(re.sub(r'<[^>]*>|\{[^}]*\}', '', line)).strip() for line in lines]
+        display_lines = [line for line in display_lines if line]
+        if not display_lines:
+            continue
+        norm_joined = ' '.join(unicodedata.normalize('NFKC', ' '.join(display_lines)).casefold().split())
+        if pattern.search(norm_joined):
+            if mode == 'hide':
+                hidden_cues += 1
+                continue
+            masked_cues += 1
+            sanitized_lines = [
+                pattern.sub('****', unicodedata.normalize('NFKC', line))
+                for line in display_lines
+            ]
+            # Handle multi-line phrase splits across caption line breaks cleanly.
+            rejoined_norm = ' '.join(' '.join(sanitized_lines).casefold().split())
+            if pattern.search(rejoined_norm):
+                sanitized_lines = [pattern.sub('****', ' '.join(sanitized_lines))]
+            display_lines = sanitized_lines
+        out_blocks.append('%d\n%s --> %s\n%s' % (
+            len(out_blocks) + 1, _srt_clock(max(0.0, start)), _srt_clock(end), '\n'.join(display_lines)))
+    return {
+        'srt': '\n\n'.join(out_blocks) + ('\n' if out_blocks else ''),
+        'kept_cues': len(out_blocks),
+        'hidden_cues': hidden_cues,
+        'masked_cues': masked_cues,
+    }
+
+
 def merge_timelines(*timelines):
     rows = [segment(start, end, action) for timeline in timelines
             for action, ranges in timeline.items() for start, end in ranges]
@@ -385,8 +470,9 @@ class PlaybackFilter:
     backend supplies seek, stop, muted, set_muted, subtitles, set_subtitles.
     A seek must be observed outside its range within two seconds of wall time.
     """
-    def __init__(self, timeline, backend):
+    def __init__(self, timeline, backend, hide_subtitles=True):
         self.timeline, self.backend = timeline, backend
+        self.hide_subtitles = bool(hide_subtitles)
         self.pending = None
         self.seek_guard = None
         self.saved_audio = None
@@ -399,12 +485,15 @@ class PlaybackFilter:
         if active:
             if self.saved_audio is None:
                 self.saved_audio = self.backend.muted()
-                self.saved_subtitles = self.backend.subtitles()
+                if self.hide_subtitles:
+                    self.saved_subtitles = self.backend.subtitles()
             self.backend.set_muted(True)
-            self.backend.set_subtitles(False)
+            if self.hide_subtitles:
+                self.backend.set_subtitles(False)
         elif self.saved_audio is not None:
             self.backend.set_muted(self.saved_audio)
-            self.backend.set_subtitles(self.saved_subtitles)
+            if self.saved_subtitles is not None:
+                self.backend.set_subtitles(self.saved_subtitles)
             self.saved_audio = self.saved_subtitles = None
 
     def tick(self, position, duration, now):

@@ -113,12 +113,12 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: added Tier 3 audio alignment — pure-Python Speech-VAD subtitle-to-audio synchronization and '
-        'spectral-peak acoustic constellation fingerprinting (via local ffmpeg on macOS/desktop or the included '
-        'self-hosted LAN/Docker companion server for Fire TV Stick). Retains Tier 1/2 HTTP Range MKV/MP4 + '
-        'OpenSubtitles file-hash probing, URL-rotation-proof timing recall, subtitle-to-subtitle piecewise warping '
-        'with unreviewed extra-footage warnings, one-time unfiltered startup, Estuary Family 4.0.2 Inter typography, '
-        'frosted-glass overlays, guarded live mode switching, and runtime fixes.' % beta)
+        'Beta %s: added Auto-CC word filter and Sanitized CC tracks — look ahead through closed captions to '
+        'silence profanity and blank or ****-mask matching captions on ANY movie or TV episode, even when '
+        'CleanStream and VideoSkip have no entries (supports pure-Python HTTP Range MP4 tx3g CC extraction, '
+        'embedded MKV/stream text CC via local ffmpeg or LAN Align Server, and OpenSubtitles [HASH MATCH]). '
+        'Retains Tier 3 Speech-VAD & acoustic fingerprint audio alignment, Tier 1/2 stream probing & dialogue '
+        'warping, one-time unfiltered startup, Estuary Family 4.0.2 Inter typography, and frosted-glass overlays.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

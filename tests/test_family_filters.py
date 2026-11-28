@@ -754,9 +754,9 @@ class KodiIntegration(unittest.TestCase):
     def test_edit_words_returns_to_chooser(self):
         self.values['family.enabled'] = 'true'
         self.control.dialog.input.return_value = 'damn, heck'
+        edit_idx = [k for k, _ in self.kodi.provider_choices(self.player, 'missing', 'missing')].index('edit_words')
         with patch.object(self.kodi, 'cached_provider_states', return_value=('missing', 'missing')):
-            # With missing online providers, the editor is the fourth entry.
-            self.control.dialog.select.side_effect = [3, -1]
+            self.control.dialog.select.side_effect = [edit_idx, -1]
             with self.assertRaisesRegex(f.FilterError, 'cancelled'):
                 self.kodi.prepare(self.player, 'https://example.com/movie.mkv')
         self.control.setSetting.assert_called_once_with('family.words', 'damn, heck')
