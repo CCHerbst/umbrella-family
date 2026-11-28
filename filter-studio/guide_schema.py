@@ -474,6 +474,7 @@ def validate_event(raw, sources_by_id, runtime_seconds=None, strict_ids=True):
         'reviewStatus': review_status,
         'isLanguageEvent': is_language_only,
         'humanEdited': bool(raw.get('humanEdited', False)),
+        'enabled': bool(raw.get('enabled', True)),
     }
 
     # Optional language & preview-padding fields (Addendum + Section 5)
@@ -725,12 +726,17 @@ def export_guide_markdown(guide):
     ]
     if guide.get('limitations'):
         lines.append('- **Qualifications & Limitations:** ' + ' '.join(guide['limitations']))
+    all_rows = guide.get('rows', [])
+    active_rows = [r for r in all_rows if r.get('enabled', True) is not False]
+    disabled_count = len(all_rows) - len(active_rows)
+    if disabled_count:
+        lines.append('- **Excluded Rows:** %d disabled row(s) omitted from this export.' % disabled_count)
     lines.extend([
         '',
         '| Time frame | Situation | Category | Intensity | Reason for concern |',
         '|---|---|---|---|---|',
     ])
-    for row in guide.get('rows', []):
+    for row in active_rows:
         tf = row.get('timeFrame') or format_time_frame(row.get('startSeconds'), row.get('endSeconds'), row.get('timingStatus'))
         if row.get('timingStatus') == 'approximate':
             tf += ' (approx.)'
@@ -752,15 +758,20 @@ def export_guide_csv(guide):
     """Export exact 5-column CSV with metadata comment header."""
     buf = io.StringIO()
     m = guide['media']
+    all_rows = guide.get('rows', [])
+    active_rows = [r for r in all_rows if r.get('enabled', True) is not False]
+    disabled_count = len(all_rows) - len(active_rows)
     buf.write('# Title: %s (%s) | ID: %s | Edition: %s | Visual Coverage: %s | Dialogue Coverage: %s\n' % (
         m.get('title', ''), m.get('releaseYear') or '', m.get('imdb') or m.get('id') or '',
         m.get('edition') or 'Unspecified', guide.get('coverage', ''), guide.get('dialogueCoverage', ''),
     ))
+    if disabled_count:
+        buf.write('# Excluded: %d disabled row(s) omitted.\n' % disabled_count)
     for lim in guide.get('limitations', []):
         buf.write('# Note: %s\n' % lim)
     writer = csv.writer(buf)
     writer.writerow(['Time frame', 'Situation', 'Category', 'Intensity', 'Reason for concern'])
-    for row in guide.get('rows', []):
+    for row in active_rows:
         tf = row.get('timeFrame') or format_time_frame(row.get('startSeconds'), row.get('endSeconds'), row.get('timingStatus'))
         if row.get('timingStatus') == 'approximate':
             tf += ' (approx.)'
@@ -800,9 +811,13 @@ def guide_to_filter_sheet_payload(guide, version_label='Standard', options=None)
     segments = []
     skipped_unverified = 0
     skipped_unknown = 0
+    skipped_disabled = 0
     used_approximate = False
 
     for row in guide.get('rows', []):
+        if row.get('enabled', True) is False:
+            skipped_disabled += 1
+            continue
         tstat = row.get('timingStatus')
         if tstat == 'unknown' or row.get('startSeconds') is None or row.get('endSeconds') is None:
             skipped_unknown += 1

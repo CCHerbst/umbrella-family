@@ -1078,8 +1078,10 @@ def apply_human_revisions_to_guide(guide, revisions):
         patch = rev.get('patch') or {}
         merged = dict(row)
         merged.update(patch)
-        merged['humanEdited'] = True
-        merged['reviewStatus'] = patch.get('reviewStatus') or 'reviewed'
+        non_toggle_keys = [k for k in patch.keys() if k != 'enabled']
+        if non_toggle_keys:
+            merged['humanEdited'] = True
+            merged['reviewStatus'] = patch.get('reviewStatus') or 'reviewed'
         if merged.get('timingStatus') == 'verified':
             merged['editionMatch'] = 'exact'
         merged['timeFrame'] = format_time_frame(

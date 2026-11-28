@@ -560,7 +560,44 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertTrue(any(s['action'] == 'skip' and s['start'] == 5500.0 for s in kodi_mcf['segments']))
         self.assertTrue(any(s['action'] == 'mute' and s['category'] == 'language' for s in kodi_mcf['segments']))
 
-        # 8. Verify Kodi's Review family filters displays HH:MM:SS + scene description!
+        # 8. Verify row enable/disable toggle persists across edits & regenerations,
+        #    preserves prior human timestamp edits, and excludes disabled rows from exports & Kodi .mcf!
+        code, disabled_res = self._req('PUT', '/api/guides/%s/events/%s' % (gid, scene_row['id']), {
+            'enabled': False,
+        })
+        self.assertEqual(code, 200)
+        toggled_scene = next(r for r in disabled_res['rows'] if r['id'] == scene_row['id'])
+        self.assertFalse(toggled_scene['enabled'])
+        # Must NOT lose the previously saved 5500s verified timestamp edit!
+        self.assertEqual(toggled_scene['startSeconds'], 5500)
+        self.assertEqual(toggled_scene['timingStatus'], 'verified')
+
+        # CSV export should omit the disabled nudity row
+        code, csv_after = self._req('GET', '/api/guides/%s.csv' % gid)
+        self.assertEqual(code, 200)
+        self.assertNotIn('Jack sketches Rose on sofa', csv_after)
+        self.assertIn('1 disabled row(s) omitted', csv_after)
+
+        # Publish to Kodi should omit the disabled nudity row (leaving only enabled language mutes)
+        code, pub_no_nudity = self._req('POST', '/api/guides/%s/publish-filter' % gid, {
+            'version_label': 'Language Only Toggle Test',
+            'include_visual': True, 'include_language': True,
+            'min_visual_intensity': 'low', 'min_language_intensity': 'high',
+            'flag_religious_disrespect_any': True, 'include_approximate': False,
+        })
+        self.assertEqual(code, 201)
+        code, mcf_no_nudity = self._req('GET', '/api/filters/%s.mcf' % pub_no_nudity['id'])
+        self.assertNotIn('Jack sketches Rose on sofa', mcf_no_nudity)
+
+        # Bulk re-enable via toggle-batch
+        code, batch_res = self._req('POST', '/api/guides/%s/events/toggle-batch' % gid, {
+            'eventIds': [scene_row['id']], 'enabled': True,
+        })
+        self.assertEqual(code, 200)
+        reenabled = next(r for r in batch_res['rows'] if r['id'] == scene_row['id'])
+        self.assertTrue(reenabled['enabled'])
+
+        # 9. Verify Kodi's Review family filters displays HH:MM:SS + scene description!
         self.player.imdb = 'tt0120338'
         self.player.name = 'Titanic (1997)'
         self.values.update({

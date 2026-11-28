@@ -351,10 +351,32 @@
     table.guide-table td {
       padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 13px;
     }
-    table.guide-table tbody tr { cursor: pointer; transition: background 100ms; }
+    table.guide-table tbody tr { cursor: pointer; transition: background 120ms, opacity 120ms; }
     table.guide-table tbody tr:hover { background: var(--surface-2); }
     table.guide-table tbody tr.row-highlight { background: var(--amber-soft); }
+    table.guide-table tbody tr.row-disabled {
+      opacity: 0.46; background: var(--surface-2);
+    }
+    table.guide-table tbody tr.row-disabled:hover { opacity: 0.68; }
+    table.guide-table tbody tr.row-disabled .tf-clock,
+    table.guide-table tbody tr.row-disabled .sit-text {
+      text-decoration: line-through; text-decoration-color: var(--dim);
+    }
     table.guide-table tr:last-child td { border-bottom: 0; }
+    .tf-cell { display: flex; align-items: flex-start; gap: 10px; }
+    .tf-body { min-width: 0; }
+    .row-switch {
+      position: relative; display: inline-flex; align-items: center; flex-shrink: 0;
+      width: 34px; height: 20px; margin-top: 1px; border-radius: 999px; border: 0; padding: 2px;
+      cursor: pointer; background: var(--border-strong); transition: background 160ms ease;
+    }
+    .row-switch[aria-checked="true"] { background: var(--accent); }
+    .row-switch::after {
+      content: ''; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); transition: transform 160ms ease;
+    }
+    .row-switch[aria-checked="true"]::after { transform: translateX(14px); }
+    .row-switch:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
     .tf-clock { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
     .tf-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
     .spoiler-blur { filter: blur(5px); user-select: none; transition: filter 150ms; }
@@ -750,10 +772,20 @@
               <option value="time">Sort: Chronological</option>
               <option value="intensity">Sort: Highest Intensity</option>
             </select>
+            <select class="select" id="gd-enabled-filter" style="width:auto;padding:5px 10px;font-size:12.5px;">
+              <option value="all">All rows</option>
+              <option value="enabled">Enabled only</option>
+              <option value="disabled">Disabled only</option>
+            </select>
           </div>
-          <label style="font-size:12.5px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-            <input type="checkbox" id="gd-spoiler-hide"> Blur spoiler descriptions (hover to reveal)
-          </label>
+          <div class="toolbar">
+            <span class="badge badge-teal" id="gd-enabled-count">0 / 0 enabled</span>
+            <button type="button" class="btn btn-sm" id="gd-enable-shown" title="Enable all currently visible rows">Enable Shown</button>
+            <button type="button" class="btn btn-sm" id="gd-disable-shown" title="Disable all currently visible rows">Disable Shown</button>
+            <label style="font-size:12.5px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin-left:4px;">
+              <input type="checkbox" id="gd-spoiler-hide"> Blur spoilers
+            </label>
+          </div>
         </div>
 
         <!-- Exact 5 Visible Columns Table -->
@@ -761,7 +793,7 @@
           <table class="guide-table">
             <thead>
               <tr>
-                <th style="width:180px;">Time frame</th>
+                <th style="width:215px;">Time frame</th>
                 <th style="min-width:200px;">Situation</th>
                 <th style="width:185px;">Category</th>
                 <th style="width:125px;">Intensity</th>
@@ -1367,38 +1399,52 @@
 
     function renderGuideRowHtml(r) {
       const blur = $('gd-spoiler-hide').checked;
-      const highlightRel = $('gd-flag-rel').checked && (r.categories || []).some(c => c.category === 'religious_disrespect');
+      const isEnabled = r.enabled !== false;
+      const highlightRel = isEnabled && $('gd-flag-rel').checked && (r.categories || []).some(c => c.category === 'religious_disrespect');
       const catNames = (r.categories || []).map(c => CAT_LABELS[c.category] || c.category).join(', ');
       const intId = r.intensity || 'moderate';
       const intLbl = INT_LABELS[intId] || intId;
       const tf = r.timeFrame || 'Not established';
       const extraBadges = [
+        !isEnabled ? '<span class="badge">Disabled</span>' : '',
         timingBadgeHtml(r),
         r.humanEdited ? '<span class="badge badge-violet">Edited</span>' : '',
         r.reviewStatus === 'needs_review' ? '<span class="badge badge-rose">Needs review</span>' : '',
         r.occurrenceCount > 1 ? `<span class="badge badge-sky">${r.occurrenceCount}×</span>` : '',
       ].filter(Boolean).join('');
+      const rowClasses = [highlightRel ? 'row-highlight' : '', !isEnabled ? 'row-disabled' : ''].filter(Boolean).join(' ');
       return `
-        <tr data-eid="${esc(r.id)}" class="${highlightRel ? 'row-highlight' : ''}">
+        <tr data-eid="${esc(r.id)}" class="${rowClasses}">
           <td>
-            <div class="tf-clock">${esc(tf)}</div>
-            <div class="tf-meta">${extraBadges}</div>
+            <div class="tf-cell">
+              <button type="button" class="row-switch" role="switch" aria-checked="${isEnabled ? 'true' : 'false'}"
+                aria-label="${isEnabled ? 'Disable row' : 'Enable row'}"
+                title="${isEnabled ? 'Enabled (included in Kodi filter & exports) — click to disable' : 'Disabled (excluded from Kodi filter & exports) — click to enable'}"
+                data-toggle-eid="${esc(r.id)}"></button>
+              <div class="tf-body">
+                <div class="tf-clock">${esc(tf)}</div>
+                <div class="tf-meta">${extraBadges}</div>
+              </div>
+            </div>
           </td>
-          <td class="${blur ? 'spoiler-blur' : ''}"><strong>${esc(r.situation)}</strong></td>
+          <td class="${blur ? 'spoiler-blur' : ''}"><strong class="sit-text">${esc(r.situation)}</strong></td>
           <td>${esc(catNames)}</td>
           <td><span class="inten-pill inten-${esc(intId)}"><span class="inten-dot"></span>${esc(intLbl)}</span></td>
           <td>${esc(r.reason)}</td>
         </tr>`;
     }
 
-    function renderGuideTable() {
-      if (!currentGuide) return;
+    function getFilteredGuideRows() {
+      if (!currentGuide) return [];
       const catVal = $('gd-cat-filter').value;
       const minRank = INT_RANK[$('gd-int-filter').value] ?? 0;
-      const sortBy = $('gd-sort').value;
+      const enabledFilter = $('gd-enabled-filter').value;
       const highlightRel = $('gd-flag-rel').checked;
 
-      const filtered = (currentGuide.rows || []).filter(r => {
+      return (currentGuide.rows || []).filter(r => {
+        const isEnabled = r.enabled !== false;
+        if (enabledFilter === 'enabled' && !isEnabled) return false;
+        if (enabledFilter === 'disabled' && isEnabled) return false;
         const cats = r.categories || [];
         const isLang = cats.every(c => LANG_SET.has(c.category));
         if (gScope === 'visual' && isLang) return false;
@@ -1408,6 +1454,65 @@
         if (!(highlightRel && hasRel) && (INT_RANK[r.intensity] ?? 0) < minRank) return false;
         return true;
       });
+    }
+
+    async function toggleGuideRowEnabled(eventId, nextEnabled) {
+      if (!currentGuide) return;
+      const row = (currentGuide.rows || []).find(r => r.id === eventId);
+      if (!row) return;
+      const prev = row.enabled !== false;
+      row.enabled = nextEnabled;
+      renderGuideTable();
+      try {
+        currentGuide = await api(`/api/guides/${currentGuide.id}/events/${encodeURIComponent(eventId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
+        renderGuideTable();
+      } catch (e) {
+        row.enabled = prev;
+        renderGuideTable();
+        toast(e.message, true);
+      }
+    }
+
+    async function toggleShownGuideRows(nextEnabled) {
+      if (!currentGuide) return;
+      const shown = getFilteredGuideRows();
+      const targetIds = shown.filter(r => (r.enabled !== false) !== nextEnabled).map(r => r.id);
+      if (!targetIds.length) {
+        toast(nextEnabled ? 'All shown rows are already enabled' : 'All shown rows are already disabled');
+        return;
+      }
+      const prevStates = Object.fromEntries(shown.map(r => [r.id, r.enabled !== false]));
+      shown.forEach(r => { r.enabled = nextEnabled; });
+      renderGuideTable();
+      try {
+        currentGuide = await api(`/api/guides/${currentGuide.id}/events/toggle-batch`, {
+          method: 'POST',
+          body: JSON.stringify({ eventIds: targetIds, enabled: nextEnabled }),
+        });
+        renderGuideTable();
+        toast(`${nextEnabled ? 'Enabled' : 'Disabled'} ${targetIds.length} row(s)`);
+      } catch (e) {
+        shown.forEach(r => { r.enabled = prevStates[r.id]; });
+        renderGuideTable();
+        toast(e.message, true);
+      }
+    }
+
+    function renderGuideTable() {
+      if (!currentGuide) return;
+      const allRows = currentGuide.rows || [];
+      const enabledTotal = allRows.filter(r => r.enabled !== false).length;
+      const countEl = $('gd-enabled-count');
+      if (countEl) {
+        countEl.textContent = `${enabledTotal} / ${allRows.length} enabled`;
+        countEl.className = 'badge ' + (enabledTotal === 0 && allRows.length ? 'badge-rose' : (enabledTotal < allRows.length ? 'badge-amber' : 'badge-teal'));
+      }
+
+      const sortBy = $('gd-sort').value;
+      const filtered = getFilteredGuideRows();
 
       const timed = filtered.filter(r => r.timingStatus !== 'unknown' && r.startSeconds != null);
       const untimed = filtered.filter(r => r.timingStatus === 'unknown' || r.startSeconds == null);
@@ -1433,6 +1538,14 @@
       } else {
         uWrap.classList.add('hidden');
       }
+
+      document.querySelectorAll('#gd-tbody [data-toggle-eid], #gd-untimed-tbody [data-toggle-eid]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const cur = btn.getAttribute('aria-checked') === 'true';
+          toggleGuideRowEnabled(btn.dataset.toggleEid, !cur);
+        });
+      });
 
       document.querySelectorAll('#gd-tbody tr[data-eid], #gd-untimed-tbody tr[data-eid]').forEach(tr => {
         tr.addEventListener('click', () => openEvidenceDrawer(tr.dataset.eid));
@@ -1502,9 +1615,11 @@
         renderGuideTable();
       });
     });
-    ['gd-cat-filter', 'gd-int-filter', 'gd-sort', 'gd-spoiler-hide', 'gd-flag-rel'].forEach(id => {
+    ['gd-cat-filter', 'gd-int-filter', 'gd-sort', 'gd-enabled-filter', 'gd-spoiler-hide', 'gd-flag-rel'].forEach(id => {
       $(id).addEventListener('change', renderGuideTable);
     });
+    $('gd-enable-shown').addEventListener('click', () => toggleShownGuideRows(true));
+    $('gd-disable-shown').addEventListener('click', () => toggleShownGuideRows(false));
 
     // Evidence & Human Revision Drawer
     const SOURCE_CLASS_LABELS = {

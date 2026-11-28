@@ -475,6 +475,17 @@ class FilterStore:
     def save_revision(self, guide_id, event_id, patch, deleted=False, author='Parent'):
         now = time.time()
         with closing(self._connect()) as conn, conn:
+            prev = conn.execute(
+                'SELECT patch_json FROM guide_revisions WHERE guide_id = ? AND event_id = ?',
+                (guide_id, event_id),
+            ).fetchone()
+            merged_patch = {}
+            if prev and prev['patch_json']:
+                try:
+                    merged_patch = json.loads(prev['patch_json']) or {}
+                except Exception:
+                    merged_patch = {}
+            merged_patch.update(patch or {})
             conn.execute('''
                 INSERT INTO guide_revisions (guide_id, event_id, patch_json, deleted, author, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -483,7 +494,36 @@ class FilterStore:
                     deleted=excluded.deleted,
                     author=excluded.author,
                     updated_at=excluded.updated_at
-            ''', (guide_id, event_id, json.dumps(patch), 1 if deleted else 0, str(author or 'Parent')[:80], now))
+            ''', (guide_id, event_id, json.dumps(merged_patch), 1 if deleted else 0, str(author or 'Parent')[:80], now))
+
+    def save_revisions_batch(self, guide_id, event_ids, patch, author='Parent'):
+        now = time.time()
+        clean_author = str(author or 'Parent')[:80]
+        with closing(self._connect()) as conn, conn:
+            for eid in event_ids or []:
+                prev = conn.execute(
+                    'SELECT patch_json, deleted FROM guide_revisions WHERE guide_id = ? AND event_id = ?',
+                    (guide_id, eid),
+                ).fetchone()
+                merged_patch = {}
+                prev_deleted = 0
+                if prev:
+                    prev_deleted = int(prev['deleted'] or 0)
+                    if prev['patch_json']:
+                        try:
+                            merged_patch = json.loads(prev['patch_json']) or {}
+                        except Exception:
+                            merged_patch = {}
+                merged_patch.update(patch or {})
+                conn.execute('''
+                    INSERT INTO guide_revisions (guide_id, event_id, patch_json, deleted, author, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guide_id, event_id) DO UPDATE SET
+                        patch_json=excluded.patch_json,
+                        deleted=excluded.deleted,
+                        author=excluded.author,
+                        updated_at=excluded.updated_at
+                ''', (guide_id, eid, json.dumps(merged_patch), prev_deleted, clean_author, now))
 
     # --- Async Jobs ---
     def _job_to_dict(self, row):

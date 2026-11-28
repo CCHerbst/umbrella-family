@@ -358,6 +358,30 @@ def make_handler(
                     self._send_json(422, {'error': str(exc)})
                 return
 
+            m_batch = re.fullmatch(r'/api/guides/([a-zA-Z0-9_-]{4,64})/events/toggle-batch', path)
+            if m_batch:
+                gid = m_batch.group(1)
+                guide = store.get_guide(gid)
+                if not guide:
+                    self._send_json(404, {'error': 'Content guide not found'})
+                    return
+                event_ids = payload.get('eventIds') or []
+                if not isinstance(event_ids, list) or not event_ids:
+                    self._send_json(400, {'error': 'eventIds list is required'})
+                    return
+                valid_ids = {r['id'] for r in guide.get('rows', [])}
+                target_ids = [str(eid) for eid in event_ids if str(eid) in valid_ids]
+                enabled_val = bool(payload.get('enabled', True))
+                author = str(payload.get('author') or 'Parent')
+                try:
+                    store.save_revisions_batch(gid, target_ids, {'enabled': enabled_val}, author=author)
+                    updated = apply_human_revisions_to_guide(guide, store.list_revisions(gid))
+                    saved = store.save_guide(guide.get('cacheKey') or gid, updated)
+                    self._send_json(200, saved)
+                except ValueError as exc:
+                    self._send_json(422, {'error': str(exc)})
+                return
+
             if path == '/api/parse-table':
                 try:
                     mode = str(payload.get('two_part_mode') or 'auto')
