@@ -681,6 +681,12 @@ def validate_content_guide(payload):
             'edition': sanitize_clinical_text(media.get('edition') or '', 120) or None,
             'runtimeSeconds': runtime_sec,
             'language': str(media.get('language') or 'en').strip()[:16] or 'en',
+            'genres': [
+                sanitize_clinical_text(g, 40)
+                for g in (media.get('genres') or [])
+                if str(g or '').strip()
+            ][:8],
+            'certification': sanitize_clinical_text(media.get('certification') or '', 24) or None,
         },
         'audienceAge': max(1, min(21, int(payload.get('audienceAge') or 13))),
         'coverage': coverage,

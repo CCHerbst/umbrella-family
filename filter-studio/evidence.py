@@ -161,6 +161,21 @@ def tmdb_lookup(title=None, media_type='movie', release_year=None, imdb_id=None,
         date_str = detail.get('release_date') or ''
         yr = int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else release_year
         runtime_min = detail.get('runtime')
+        genres = [
+            sanitize_clinical_text(g.get('name') or '', 40)
+            for g in (detail.get('genres') or [])
+            if isinstance(g, dict) and g.get('name')
+        ][:6]
+        cert = None
+        for rd_entry in ((detail.get('release_dates') or {}).get('results') or []):
+            if str(rd_entry.get('iso_3166_1') or '').upper() == 'US':
+                for rel in (rd_entry.get('release_dates') or []):
+                    c = str(rel.get('certification') or '').strip()
+                    if c:
+                        cert = c[:20]
+                        break
+            if cert:
+                break
         return {
             'status': 'resolved',
             'media': {
@@ -175,16 +190,28 @@ def tmdb_lookup(title=None, media_type='movie', release_year=None, imdb_id=None,
                 'episodeTitle': None,
                 'runtimeSeconds': int(runtime_min) * 60 if runtime_min else None,
                 'language': detail.get('original_language') or 'en',
+                'genres': genres,
+                'certification': cert,
             },
             'overview': sanitize_clinical_text(detail.get('overview') or '', 400),
             'provider': 'tmdb',
         }
 
     # TV Episode resolution (explicit season/episode required!)
-    show = _tmdb_get('/tv/%d' % int(tmdb_id), {'append_to_response': 'external_ids'})
+    show = _tmdb_get('/tv/%d' % int(tmdb_id), {'append_to_response': 'external_ids,content_ratings'})
     show_imdb = ((show.get('external_ids') or {}).get('imdb_id') or imdb_id or '').lower()
     date_str = show.get('first_air_date') or ''
     yr = int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else release_year
+    show_genres = [
+        sanitize_clinical_text(g.get('name') or '', 40)
+        for g in (show.get('genres') or [])
+        if isinstance(g, dict) and g.get('name')
+    ][:6]
+    tv_cert = None
+    for cr in ((show.get('content_ratings') or {}).get('results') or []):
+        if str(cr.get('iso_3166_1') or '').upper() == 'US' and str(cr.get('rating') or '').strip():
+            tv_cert = str(cr['rating']).strip()[:20]
+            break
     ep_title = None
     ep_runtime_sec = None
     ep_overview = ''
@@ -211,6 +238,8 @@ def tmdb_lookup(title=None, media_type='movie', release_year=None, imdb_id=None,
             'episodeTitle': ep_title,
             'runtimeSeconds': ep_runtime_sec,
             'language': show.get('original_language') or 'en',
+            'genres': show_genres,
+            'certification': tv_cert,
         },
         'overview': ep_overview or sanitize_clinical_text(show.get('overview') or '', 400),
         'provider': 'tmdb',
@@ -323,6 +352,8 @@ def resolve_media_identity(request, tmdb_api_key=None, fetcher_tmdb=None, fetche
             'episodeTitle': episode_title,
             'runtimeSeconds': runtime_sec,
             'language': language,
+            'genres': [],
+            'certification': None,
         }
     else:
         # Caller-specified runtime, edition, episodeTitle override missing values

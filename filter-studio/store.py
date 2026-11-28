@@ -348,6 +348,7 @@ class FilterStore:
     def _guide_summary(self, row):
         data = json.loads(row['guide_json'])
         rows = data.get('rows') or []
+        media = data.get('media') or {}
         return {
             'id': row['id'],
             'cacheKey': row['cache_key'],
@@ -357,12 +358,15 @@ class FilterStore:
             'releaseYear': row['release_year'],
             'seasonNumber': row['season_number'],
             'episodeNumber': row['episode_number'],
-            'episodeTitle': (data.get('media') or {}).get('episodeTitle'),
+            'episodeTitle': media.get('episodeTitle'),
+            'genres': media.get('genres') or [],
+            'certification': media.get('certification'),
             'edition': row['edition'],
             'language': row['language'],
             'coverage': row['coverage'],
             'dialogueCoverage': row['dialogue_coverage'],
             'rowCount': len(rows),
+            'enabledCount': sum(1 for r in rows if r.get('enabled', True) is not False),
             'verifiedCount': sum(1 for r in rows if r.get('timingStatus') == 'verified'),
             'languageRowCount': sum(1 for r in rows if r.get('isLanguageEvent')),
             'generatedAt': data.get('generatedAt'),

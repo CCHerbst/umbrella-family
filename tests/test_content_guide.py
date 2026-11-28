@@ -456,11 +456,15 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertIn('data-theme-opt="dark"', html)
         self.assertIn('typesafe/jev-latest', html)
         self.assertIn('/favicon.ico', html)
-        self.assertIn('/logo.png', html)
-        with urlopen(self.base + '/logo.png', timeout=5) as resp:
-            self.assertEqual(resp.status, 200)
-            self.assertEqual(resp.headers.get('Content-Type'), 'image/png')
-            self.assertTrue(resp.read(8).startswith(b'\x89PNG'))
+        self.assertIn('/logo-light.png', html)
+        self.assertIn('/logo-dark.png', html)
+        self.assertIn('sidebar-toggle-btn', html)
+        self.assertIn('g-genre-filter', html)
+        for png_path in ('/logo-light.png', '/logo-dark.png', '/logo.png'):
+            with urlopen(self.base + png_path, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get('Content-Type'), 'image/png')
+                self.assertTrue(resp.read(8).startswith(b'\x89PNG'))
         with urlopen(self.base + '/favicon.ico', timeout=5) as resp:
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.headers.get('Content-Type'), 'image/x-icon')
@@ -770,6 +774,29 @@ class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
         self.assertNotIn('OpenSubtitles', sub_src['summary'])
         self.assertNotIn('-->', sub_src['summary'])
         self.assertIn('4 timed dialogue cues', sub_src['summary'])
+
+    def test_tmdb_genres_and_certification_preserved_in_guide_and_sidebar_summary(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        st = store.FilterStore(os.path.join(tmp.name, 'genres_test.db'))
+        guide = guide_schema.validate_content_guide({
+            'id': 'gd_genre01',
+            'media': {
+                'id': 'tt0120338', 'imdb': 'tt0120338', 'type': 'movie',
+                'title': 'Titanic', 'releaseYear': 1997,
+                'genres': ['Drama', 'Romance'], 'certification': 'PG-13',
+            },
+            'coverage': 'partial', 'dialogueCoverage': 'unavailable',
+            'rows': [], 'sources': [], 'limitations': [],
+        })
+        self.assertEqual(guide['media']['genres'], ['Drama', 'Romance'])
+        self.assertEqual(guide['media']['certification'], 'PG-13')
+        st.save_guide('k1', guide)
+        listed = st.list_guides()
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]['genres'], ['Drama', 'Romance'])
+        self.assertEqual(listed[0]['certification'], 'PG-13')
+        self.assertEqual(listed[0]['type'], 'movie')
 
 
 if __name__ == '__main__':

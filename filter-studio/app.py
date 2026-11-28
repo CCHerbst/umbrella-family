@@ -78,6 +78,8 @@ def make_handler(
     static_assets = {}
     for asset_name, mime in (
         ('logo.png', 'image/png'),
+        ('logo-light.png', 'image/png'),
+        ('logo-dark.png', 'image/png'),
         ('favicon-32.png', 'image/png'),
         ('apple-touch-icon.png', 'image/png'),
         ('favicon.ico', 'image/x-icon'),
