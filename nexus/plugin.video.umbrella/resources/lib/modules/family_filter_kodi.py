@@ -305,26 +305,30 @@ def load_auto_cc(player, url, stream_info=None):
         result['raw_text'] = raw_text
         return result
 
-    # 3. OpenSubtitles [HASH MATCH] lookup (works on Fire TV for movies & TV episodes without filter entries).
+    # 3. OpenSubtitles [HASH MATCH] (official REST API if credentials configured, otherwise zero-account public Auto-CC).
+    from resources.lib.modules.family_filter_subtitles import retrieve, retrieve_public, SubtitleCancelled
     has_os_creds = all(str(control.setting(k) or '').strip() for k in (
         'family.subtitle_api_key', 'opensubsusername', 'opensubspassword'))
+    lookup_err = None
     if has_os_creds:
-        from resources.lib.modules.family_filter_subtitles import retrieve, SubtitleCancelled
         try:
             return retrieve(player, url, control, stream_info=stream_info)
         except SubtitleCancelled:
             raise
         except FilterError as error:
-            if not control.dialog.yesno(HEADING, str(error) + '\n\nChoose a local SRT/VTT file instead?',
-                                        nolabel='Back to options', yeslabel='Choose local file'):
-                raise BackToChooser(str(error))
+            lookup_err = str(error)
     else:
-        if not control.dialog.yesno(HEADING,
-                'No embedded text CC could be extracted directly from this stream.\n'
-                'Tip: Configure OpenSubtitles credentials (for [HASH MATCH] captions on any movie/episode) '
-                'or a LAN Align Server (for MKV embedded CC).\n\nChoose a local SRT/VTT file instead?',
-                nolabel='Back to options', yeslabel='Choose local file'):
-            raise BackToChooser('No closed captions available; playback was not started')
+        try:
+            return retrieve_public(player, url, control, stream_info=stream_info)
+        except SubtitleCancelled:
+            raise
+        except FilterError as error:
+            lookup_err = str(error)
+
+    prompt = ((lookup_err + '\n\nChoose a local SRT/VTT file instead?') if lookup_err else
+              'No automatic captions were found for this title.\nChoose a local SRT/VTT file instead?')
+    if not control.dialog.yesno(HEADING, prompt, nolabel='Back to options', yeslabel='Choose local file'):
+        raise BackToChooser(lookup_err or 'No closed captions available; playback was not started')
 
     filename = control.dialog.browseSingle(1, 'Choose matching SRT or WebVTT subtitles', 'files', '.srt|.vtt',
                                            defaultt=control.setting('family.folder'))

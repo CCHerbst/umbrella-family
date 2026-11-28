@@ -113,12 +113,12 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: failed or cancelled filter options in Ask mode now return cleanly to the Family Filters '
-        'chooser (and timing-tool cancellations return to the Review screen) instead of exiting back to the '
-        'movie/source list; also fixes Kodi startup warning for empty family.folder. Retains Beta 20 Auto-CC '
-        'word filter and Sanitized CC tracks (blank or ****-mask blocked words via embedded MP4 tx3g CC, '
-        'ffmpeg/LAN MKV CC, or OpenSubtitles [HASH MATCH]), Tier 3 audio alignment, Tier 1/2 stream probing '
-        '& dialogue warping, one-time unfiltered startup, and Estuary Family 4.0.2 Inter typography.' % beta)
+        'Beta %s: added zero-account Public Auto-CC caption lookup (no API key, no login, no file picker) '
+        'for movies and exact TV episodes with binary hash & FPS ranking, so Auto-CC word silencing and '
+        '****-masked / blanked closed captions work out of the box on both Mac and Fire TV Stick even on '
+        'MKV streams without CleanStream/VideoSkip entries. Retains return-to-Filters-menu error handling, '
+        'embedded MP4/MKV CC extraction, Tier 3 audio alignment, Tier 1/2 stream probing & dialogue warping, '
+        'one-time unfiltered startup, and Estuary Family 4.0.2 Inter typography.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

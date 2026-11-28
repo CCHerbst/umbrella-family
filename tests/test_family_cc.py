@@ -480,11 +480,24 @@ class AutoCCKodiIntegrationTests(unittest.TestCase):
         self.assertIn('Safe.', session.sanitized_cc['srt'])
         self.assertNotIn('Darn', session.sanitized_cc['srt'])
 
-        # 2. Without embedded CC or OpenSubtitles credentials, declining local file fails closed when preferred.
+        # 2. Without OpenSubtitles credentials, zero-account public Auto-CC runs automatically.
         self.values.pop('family.subtitle_api_key')
+        pub_result = f.subtitle_mutes(raw_srt, 'darn')
+        pub_result['raw_text'] = raw_srt
+        pub_result['source'] = 'Auto-CC public subtitles'
+        pub_result['metadata'].update(filename='Movie.Public.srt', moviehash_match=True)
+        with patch('resources.lib.modules.family_filter_subtitles.retrieve_public', return_value=pub_result) as mock_pub:
+            session_pub = self.kodi.prepare(self.player, 'https://cdn.example/movie.mkv')
+        mock_pub.assert_called_once()
+        self.assertIsNotNone(session_pub.sanitized_cc)
+        self.assertIn('Safe.', session_pub.sanitized_cc['srt'])
+
+        # 3. When public lookup also fails and user declines local file, fail closed when preferred.
         self.control.dialog.yesno.return_value = False
-        with self.assertRaisesRegex(f.FilterError, 'No closed captions available'):
-            self.kodi.prepare(self.player, 'https://cdn.example/movie.mkv')
+        with patch('resources.lib.modules.family_filter_subtitles.retrieve_public',
+                   side_effect=f.FilterError('No automatic captions found for this title')):
+            with self.assertRaisesRegex(f.FilterError, 'No automatic captions found'):
+                self.kodi.prepare(self.player, 'https://cdn.example/movie.mkv')
 
     def test_auto_cc_back_to_options_in_ask_mode_returns_to_chooser(self):
         self.values.update({
@@ -495,7 +508,7 @@ class AutoCCKodiIntegrationTests(unittest.TestCase):
         })
         choices = self.kodi.provider_choices(self.player, 'unknown', 'unknown')
         auto_cc_idx = [k for k, _ in choices].index('auto_cc')
-        # First select Auto-CC (no embedded CC / creds -> clicks 'Back to options'), then select Import (0) -> succeeds.
+        # First select Auto-CC (public lookup finds none -> clicks 'Back to options'), then select Import (0) -> succeeds.
         self.control.dialog.select.side_effect = [auto_cc_idx, 0]
         self.control.dialog.yesno.return_value = False  # Click 'Back to options' on Auto-CC fallback dialog
         self.control.dialog.yesnocustom.return_value = 1
@@ -505,7 +518,9 @@ class AutoCCKodiIntegrationTests(unittest.TestCase):
         handle.read.return_value = '10 15 0'
         orig_file = self.vfs.File
         self.vfs.File = Mock(side_effect=lambda p, mode='r': handle if mode == 'r' else orig_file(p, mode))
-        session = self.kodi.prepare(self.player, 'https://cdn.example/movie.mkv')
+        with patch('resources.lib.modules.family_filter_subtitles.retrieve_public',
+                   side_effect=f.FilterError('No automatic captions found for this title')):
+            session = self.kodi.prepare(self.player, 'https://cdn.example/movie.mkv')
         self.assertIsNotNone(session)
         self.assertEqual(session.timeline['skip'], [(10, 15)])
         self.assertEqual(self.control.dialog.select.call_count, 2)
@@ -552,6 +567,71 @@ class AutoCCKodiIntegrationTests(unittest.TestCase):
         self.assertEqual(setting.findtext('default'), '1')
         preferred = root.find('.//setting[@id="family.preferred"]')
         self.assertIn('6', [opt.text for opt in preferred.findall('.//option')])
+
+
+class PublicAutoCCSubtitlesTests(unittest.TestCase):
+    def test_public_search_url_movie_and_episode_with_hash(self):
+        from resources.lib.modules import family_filter_subtitles as sub
+        movie_url = sub.public_search_url({'type': 'movie', 'imdb': 'tt0120338'},
+                                          moviehash='0123456789abcdef', video_size=4000000000)
+        self.assertEqual(
+            movie_url,
+            'https://opensubtitles-v3.strem.io/subtitles/movie/tt0120338/videoHash=0123456789abcdef&videoSize=4000000000.json'
+        )
+        ep_url = sub.public_search_url({'type': 'episode', 'imdb': 'tt0386676', 'season': 1, 'episode': 2})
+        self.assertEqual(ep_url, 'https://opensubtitles-v3.strem.io/subtitles/series/tt0386676:1:2.json')
+
+    def test_public_candidates_rank_hash_and_fps_and_reject_wrong_episode_or_multidisc(self):
+        from resources.lib.modules import family_filter_subtitles as sub
+        payload = {'subtitles': [
+            # Wrong language -> skipped
+            {'lang': 'spa', 'url': 'https://subs5.strem.io/file/111', 'subtitleFileName': 'Show.S01E02.srt', 'season': 1, 'episode': 2},
+            # Wrong episode -> skipped
+            {'lang': 'eng', 'url': 'https://subs5.strem.io/file/222', 'subtitleFileName': 'Show.S01E03.srt', 'season': 1, 'episode': 3},
+            # Multi-disc -> skipped
+            {'lang': 'eng', 'url': 'https://subs5.strem.io/file/333', 'subtitleFileName': 'Show.S01E02.CD1.srt', 'season': 1, 'episode': 2},
+            # Normal 25fps match
+            {'lang': 'eng', 'm': 'i', 'fpsMilli': 25000, 'url': 'https://subs5.strem.io/file/444',
+             'subtitleFileName': 'Show.S01E02.srt', 'movieReleaseName': 'Show.S01E02.PAL', 'season': 1, 'episode': 2},
+            # 23.976fps match (should beat 25fps when stream is 23.976fps)
+            {'lang': 'eng', 'm': 'i', 'fpsMilli': 23976, 'url': 'https://subs5.strem.io/file/555',
+             'subtitleFileName': 'Show.S01E02.WEB.srt', 'movieReleaseName': 'Show.S01E02.WEB', 'season': 1, 'episode': 2},
+            # Exact binary hash match (should rank #1!)
+            {'lang': 'eng', 'm': 'h', 'fpsMilli': 23976, 'url': 'https://subs5.strem.io/file/666',
+             'subtitleFileName': 'Show.S01E02.Exact.srt', 'movieReleaseName': 'Show.S01E02.Exact', 'season': 1, 'episode': 2},
+        ]}
+        rows = sub.public_candidates(payload, {'type': 'episode', 'imdb': 'tt0386676', 'season': 1, 'episode': 2},
+                                     'en', 'Show.S01E02.WEB.mkv', stream_fps=23.976)
+        self.assertEqual([r['file_id'] for r in rows], [666, 555, 444])
+        self.assertTrue(rows[0]['hash_match'])
+        self.assertTrue(rows[1]['fps_match'])
+        self.assertFalse(rows[2]['fps_match'])
+
+    def test_public_client_download_cleans_srt_handles_cp1252_and_blocks_html(self):
+        from resources.lib.modules import family_filter_subtitles as sub
+        cp1252_srt = (
+            '1\r\n00:00:01,000 --> 00:00:02,000 X1:00\r\nCaf\xe9 damn\r\n\r\n'
+            '2\r\n00:00:05,000 --> 00:00:06,000\r\n\r\n'  # Empty spacer cue dropped cleanly
+            '3\r\n00:00:08,000 --> 00:00:10,000\r\nAll good.\r\n'
+        ).encode('cp1252')
+
+        def fake_req(method, url, headers=None, timeout=None, stream=True, allow_redirects=False):
+            self.assertEqual(url, 'https://dl.opensubtitles.org/en/download/subencoding-utf8/file/95876')
+            return Mock(status_code=200, headers={}, iter_content=Mock(return_value=[cp1252_srt]), close=Mock())
+
+        client = sub.PublicClient('6.8.01+family.22', request=fake_req, wait=lambda _: None)
+        res = client.download({'file_id': 95876, 'metadata': {'filename': 'Titanic.srt', 'edition': 'Titanic'}}, 'damn')
+        self.assertEqual(len(res['segments']), 1)
+        self.assertEqual(res['metadata']['cue_count'], 2)
+        self.assertIn('Caf\xe9', res['raw_text'])
+
+        # Rejects HTML error page fail-closed
+        def html_req(method, url, headers=None, timeout=None, stream=True, allow_redirects=False):
+            return Mock(status_code=200, headers={}, iter_content=Mock(return_value=[b'<html>Error</html>']), close=Mock())
+
+        client2 = sub.PublicClient('6.8.01+family.22', request=html_req, wait=lambda _: None)
+        with self.assertRaisesRegex(f.FilterError, 'not valid SRT'):
+            client2.download({'file_id': 95876, 'metadata': {}}, 'damn')
 
 
 if __name__ == '__main__':

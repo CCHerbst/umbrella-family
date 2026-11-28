@@ -169,6 +169,10 @@ Validation uses synthetic provider responses and mocked Kodi UI. A real account/
 key integration test, provider quota/error behavior, and FireStick remote/device
 validation are still required before publishing this feature. Beta 10 stays unchanged.
 
+### Zero-account public Auto-CC captions (beta 22)
+
+**Auto-CC word filter** now works out of the box on **any movie or TV episode (MKV or MP4)** with **zero API key, zero login, and no file picker** on both macOS and Fire TV Stick. After checking embedded MP4/MKV CC (and any configured personal OpenSubtitles credentials), it searches the public OpenSubtitles v3 catalog by IMDb ID (plus exact season/episode for shows and optional binary `moviehash` + size — never sending stream URLs or filenames), ranks matching-language captions locally by `[HASH MATCH]`, detected stream FPS, and filename similarity, downloads the clean SRT over allowlisted HTTPS (`dl.opensubtitles.org`, 2 MiB cap), and attaches the sanitized CC track (`Blank matched captions` or `Mask blocked words with ****`).
+
 ### Return to Filters menu on provider errors & cancellations (beta 21)
 
 When **Preferred filter source** is set to **Ask** (the default), if a chosen option fails (missing provider coverage, unavailable CC, parse/identity mismatch) or you back out of a file chooser, browser, or filter review, Umbrella Family displays any error message and returns directly to the **Umbrella Family - Filters (beta)** chooser so you can try another option without being sent back to the movie/source list. Cancelling or mistyping inside **Adjust timing** returns cleanly to the Review screen. Pressing Back/Cancel on the main Filters chooser itself still cancels playback fail-closed without starting unfiltered playback.

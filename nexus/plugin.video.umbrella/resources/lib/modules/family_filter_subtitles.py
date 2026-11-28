@@ -19,6 +19,8 @@ from resources.lib.modules.family_filter_timing import episode_number, validate_
 
 API_HOSTS = frozenset(('api.opensubtitles.com', 'vip-api.opensubtitles.com'))
 DOWNLOAD_HOSTS = frozenset(('www.opensubtitles.com', 'dl.opensubtitles.com'))
+PUBLIC_SEARCH_HOSTS = frozenset(('opensubtitles-v3.strem.io',))
+PUBLIC_DOWNLOAD_HOSTS = frozenset(('dl.opensubtitles.org',))
 MAX_RESULTS = 60
 _PACE_LOCK = Lock()
 _LAST_REQUEST = 0.0
@@ -341,6 +343,289 @@ def retrieve(player, stream_url, control, stream_info=None):
         progress.create('Family subtitle download', 'Downloading and checking subtitles...')
         try:
             return client.download(row, words)
+        finally:
+            progress.close()
+    finally:
+        client.close()
+
+
+def public_search_url(expected, moviehash=None, video_size=None):
+    """Build a zero-account Stremio OpenSubtitles v3 catalog URL (no stream URL/filename sent)."""
+    if expected['type'] == 'movie':
+        target = 'movie/' + expected['imdb']
+    else:
+        target = 'series/%s:%d:%d' % (expected['imdb'], expected['season'], expected['episode'])
+    extra = []
+    if moviehash is not None:
+        cleaned = str(moviehash).strip().lower()
+        if re.fullmatch(r'[0-9a-f]{16}', cleaned):
+            extra.append('videoHash=' + cleaned)
+    if video_size is not None:
+        try:
+            size_val = int(video_size)
+            if size_val > 0:
+                extra.append('videoSize=%d' % size_val)
+        except (TypeError, ValueError):
+            pass
+    suffix = ('/' + '&'.join(extra) + '.json') if extra else '.json'
+    return safe_url('https://opensubtitles-v3.strem.io/subtitles/' + target + suffix, PUBLIC_SEARCH_HOSTS)
+
+
+def _language_iso2_set(language):
+    from resources.lib.modules.family_filter_sync import ISO639_1_TO_2
+    base = language_code(language).split('-')[0]
+    codes = set(ISO639_1_TO_2.get(base, (base,)))
+    codes.add(base)
+    return codes
+
+
+def public_candidates(payload, expected, language, release, stream_fps=None):
+    """Validate and rank public OpenSubtitles v3 subtitle candidates locally."""
+    if not isinstance(payload, dict) or not isinstance(payload.get('subtitles'), list):
+        raise FilterError('Public subtitle catalog returned an invalid response')
+    wanted_langs = _language_iso2_set(language)
+    result, seen = [], set()
+    for row in payload['subtitles'][:MAX_RESULTS * 2]:
+        try:
+            if not isinstance(row, dict):
+                continue
+            row_lang = str(row.get('lang') or '').strip().lower()
+            if row_lang not in wanted_langs:
+                continue
+            if expected['type'] == 'episode':
+                if (episode_number(row.get('season')) != expected['season'] or
+                        episode_number(row.get('episode'), 1) != expected['episode']):
+                    continue
+            raw_url = str(row.get('url') or '')
+            match = re.search(r'/file/(\d{1,12})(?:$|[/?])', raw_url)
+            if not match:
+                continue
+            file_id = int(match.group(1))
+            if file_id <= 0 or file_id in seen:
+                continue
+            filename = str(row.get('subtitleFileName') or ('subtitle-%d.srt' % file_id))
+            edition = str(row.get('movieReleaseName') or filename)
+            metadata = {'type': expected['type']}
+            if expected['type'] == 'movie':
+                metadata['imdb'] = expected['imdb']
+            else:
+                metadata.update(showimdb=expected['imdb'], season=expected['season'], episode=expected['episode'])
+            validate_identity(expected['type'], expected['imdb'], expected.get('season'), expected.get('episode'),
+                              metadata, filename + ' ' + edition, expected.get('episode_imdb', ''))
+            if re.search(r'(?i)(?:^|[ ._-])(?:cd|disc|disk)[ ._-]*\d', filename + ' ' + edition):
+                continue
+            fps_val = None
+            fps_milli = row.get('fpsMilli')
+            if isinstance(fps_milli, (int, float)) and 10000 <= fps_milli <= 120000:
+                fps_val = fps_milli / 1000.0
+            fps_match = bool(stream_fps and fps_val and abs(fps_val - float(stream_fps)) <= 0.15)
+            hash_match = str(row.get('m') or '').lower() == 'h'
+            filename_clean = clean_text(filename)
+            edition_clean = clean_text(edition)
+            metadata.update(
+                filename=filename_clean,
+                edition=edition_clean,
+                language=language,
+                provider='OpenSubtitles Public',
+                provider_file_id=file_id,
+                moviehash_match=hash_match,
+                notes=('Binary file-hash matched this stream; review completeness and timing.'
+                       if hash_match else
+                       'Zero-account public caption lookup; review timing and completeness before family viewing.'),
+            )
+            score = max(SequenceMatcher(None, release.lower()[:250], name.lower()).ratio()
+                        for name in (filename_clean, edition_clean))
+            result.append({
+                'file_id': file_id,
+                'metadata': metadata,
+                'score': score,
+                'hash_match': hash_match,
+                'fps': fps_val,
+                'fps_match': fps_match,
+            })
+            seen.add(file_id)
+        except (KeyError, TypeError, ValueError, AttributeError, FilterError):
+            continue
+    return sorted(result, key=lambda item: (0 if item['hash_match'] else 1,
+                                            0 if item['fps_match'] else 1,
+                                            -item['score'], item['file_id']))
+
+
+def _clean_public_srt(text):
+    """Normalize minor real-world SRT quirks (empty spacer cues, X1 coords) while failing closed on non-SRT."""
+    from resources.lib.modules.family_filters import timestamp
+    cleaned = text.lstrip('\ufeff').replace('\r\n', '\n').replace('\r', '\n').strip()
+    if '-->' not in cleaned or cleaned.lower().startswith(('<html', '<!doctype')):
+        raise FilterError('Downloaded captions were not valid SRT text')
+    out_blocks = []
+    for block in re.split(r'\n\s*\n', cleaned):
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        if lines[0].strip().isdigit():
+            lines.pop(0)
+        if len(lines) < 2 or '-->' not in lines[0]:
+            continue
+        raw_start, raw_end = lines[0].split('-->', 1)
+        end_parts = raw_end.strip().split()
+        if not end_parts:
+            continue
+        try:
+            start = timestamp(raw_start.strip())
+            end = timestamp(end_parts[0])
+        except FilterError:
+            continue
+        if end <= start:
+            continue
+        out_blocks.append('%d\n%s --> %s\n%s' % (
+            len(out_blocks) + 1, raw_start.strip(), end_parts[0], '\n'.join(lines[1:])))
+    if not out_blocks:
+        raise FilterError('Downloaded captions contained no usable cues')
+    return '\n\n'.join(out_blocks) + '\n'
+
+
+class PublicClient:
+    """Zero-account HTTPS client for public Auto-CC subtitle search & SRT download."""
+    def __init__(self, version, request=None, cancelled=None, wait=None):
+        self.version = str(version or '1.0').replace('\r', '').replace('\n', '')
+        self.cancelled = cancelled or (lambda: False)
+        self.wait = wait or (lambda seconds: time.sleep(seconds))
+        self.session = None
+        if request is None:
+            from requests import Session
+            self.session = Session()
+            self.session.trust_env = False
+            request = self.session.request
+        self.request = request
+
+    def close(self):
+        if self.session is not None:
+            self.session.close()
+
+    def check(self):
+        if self.cancelled():
+            raise SubtitleCancelled('Subtitle retrieval cancelled; playback was not started')
+
+    def _fetch(self, url, allowed_hosts):
+        global _LAST_REQUEST
+        url = safe_url(url, allowed_hosts)
+        headers = {'User-Agent': 'UmbrellaFamily/' + self.version, 'Accept': '*/*'}
+        for attempt in range(3):
+            response = None
+            try:
+                with _PACE_LOCK:
+                    self.check()
+                    pause = max(0, 0.5 - (time.monotonic() - _LAST_REQUEST))
+                    if pause:
+                        self.wait(pause)
+                        self.check()
+                    _LAST_REQUEST = time.monotonic()
+                if self.session is not None:
+                    self.session.cookies.clear()
+                response = self.request('GET', url, headers=headers, timeout=(3.5, 8.0),
+                                        stream=True, allow_redirects=False)
+                self.check()
+                status = response.status_code
+                if status in (301, 302, 303, 307, 308):
+                    redirect = response.headers.get('Location', '')
+                    if not redirect or attempt == 2:
+                        raise FilterError('Public caption download redirect limit reached')
+                    url = safe_url(urljoin(url, redirect), allowed_hosts)
+                    continue
+                if status == 429:
+                    raise FilterError('Public caption service rate-limited; try again shortly')
+                if status != 200:
+                    raise FilterError('Public caption service unavailable (HTTP %s)' % status)
+                length = response.headers.get('Content-Length')
+                if length and (not str(length).isdigit() or int(length) > MAX_BYTES):
+                    raise FilterError('Caption response exceeds 2 MiB size limit')
+                chunks, size, started = [], 0, time.monotonic()
+                for chunk in response.iter_content(chunk_size=16384):
+                    self.check()
+                    size += len(chunk)
+                    if size > MAX_BYTES or time.monotonic() - started > 15:
+                        raise FilterError('Caption download exceeded size or time limit')
+                    chunks.append(chunk)
+                return b''.join(chunks)
+            except FilterError:
+                raise
+            except Exception:
+                raise FilterError('Could not reach public caption service') from None
+            finally:
+                if response is not None:
+                    response.close()
+        raise FilterError('Public caption download failed')
+
+    def search(self, expected, language, release, moviehash=None, video_size=None, stream_fps=None):
+        url = public_search_url(expected, moviehash=moviehash, video_size=video_size)
+        body = self._fetch(url, PUBLIC_SEARCH_HOSTS)
+        try:
+            payload = json.loads(body.decode('utf-8'))
+        except (ValueError, UnicodeError):
+            raise FilterError('Public caption catalog returned invalid JSON') from None
+        return public_candidates(payload, expected, language, release, stream_fps=stream_fps)
+
+    def download(self, candidate, words):
+        file_id = candidate['file_id']
+        if type(file_id) is not int or file_id <= 0:
+            raise FilterError('Invalid caption selection')
+        url = 'https://dl.opensubtitles.org/en/download/subencoding-utf8/file/%d' % file_id
+        body = self._fetch(url, PUBLIC_DOWNLOAD_HOSTS)
+        try:
+            text = body.decode('utf-8-sig')
+        except UnicodeError:
+            text = body.decode('cp1252', 'replace')
+        cleaned_srt = _clean_public_srt(text)
+        parsed = subtitle_mutes(cleaned_srt, words)
+        parsed['metadata'].update(candidate['metadata'])
+        parsed['metadata']['fingerprint'] = hashlib.sha256(body).hexdigest()
+        parsed['raw_text'] = cleaned_srt
+        parsed['source'] = 'Auto-CC public subtitles'
+        return parsed
+
+
+def retrieve_public(player, stream_url, control, stream_info=None):
+    """Zero-account public Auto-CC retrieval (movies & exact TV episodes; no API key required)."""
+    meta = getattr(player, 'meta', None)
+    episode_imdb = meta.get('episode_imdb', '') if isinstance(meta, dict) else ''
+    expected = identity(player.media_type, player.imdb, getattr(player, 'season', None),
+                        getattr(player, 'episode', None), episode_imdb)
+    language = language_code(control.setting('family.subtitle_language') or 'en')
+    words = control.setting('family.words')
+    if not str(words or '').strip():
+        raise FilterError('Configure the words to silence before using Auto-CC')
+    release = unquote(os.path.basename(urlsplit(stream_url.split('|', 1)[0]).path))[:250]
+    moviehash = stream_info.get('moviehash') if isinstance(stream_info, dict) else None
+    video_size = stream_info.get('size') if isinstance(stream_info, dict) else None
+    stream_fps = stream_info.get('fps') if isinstance(stream_info, dict) else None
+    progress = control.progressDialog
+    client = PublicClient(control.getUmbrellaVersion(),
+                          cancelled=lambda: control.monitor.abortRequested() or progress.iscanceled(),
+                          wait=control.monitor.waitForAbort)
+    try:
+        progress.create('Auto-CC word filter', 'Finding matching closed captions...')
+        try:
+            rows = client.search(expected, language, release, moviehash=moviehash,
+                                 video_size=video_size, stream_fps=stream_fps)
+        finally:
+            progress.close()
+        if not rows:
+            raise FilterError('No automatic captions found for this title')
+        labels = []
+        for row in rows:
+            tags = []
+            if row.get('hash_match'):
+                tags.append('[HASH MATCH]')
+            if row.get('fps'):
+                tags.append('[%.3gfps%s]' % (row['fps'], ' MATCH' if row.get('fps_match') else ''))
+            prefix = (' '.join(tags) + ' ') if tags else ''
+            labels.append('%s%s | %s' % (prefix, row['metadata']['edition'], row['metadata']['filename']))
+        selected = control.dialog.select('Choose closed captions (Auto-CC)', labels)
+        if type(selected) is not int or selected < 0 or selected >= len(rows):
+            raise SubtitleCancelled('Auto-CC caption selection cancelled')
+        progress.create('Auto-CC word filter', 'Downloading and scanning captions...')
+        try:
+            return client.download(rows[selected], words)
         finally:
             progress.close()
     finally:
