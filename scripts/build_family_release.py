@@ -113,9 +113,10 @@ def build(output, version, root=ROOT):
     metadata.find('website').text = BASE_URL + '/'
     metadata.find('source').text = BASE_URL + '/source/umbrella-family-%s-source.zip' % version
     metadata.find('news').text = (
-        'Beta %s: automatic smart time alignment for CleanCut filters using dialogue anchors and stream captions, '
-        'streamlined CleanCut launch (no redundant raw text/confirmation popups after selecting a version, with '
-        'optional Timing tools button in the picker), timeline Skip/Mute markers, and rich single-version picker.' % beta)
+        'Beta %s: CleanCut versions now enforce all enabled scenes/mutes without global Kodi category sliders '
+        'silently dropping scenes; upgraded CleanCut auto-alignment with zero-account rest.opensubtitles.org '
+        'binary file-hash and canonical Blu-ray/FPS matching; eliminated redundant 50ms mute RPC thrashing and '
+        'added clear skip/mute/alignment logging.' % beta)
     packaged['addon.xml'] = xml_bytes(manifest)
     packaged['FAMILY-RELEASE.txt'] = (
         'Umbrella Family %s\nIndependent modified distribution of Umbrella, GPLv3.\n'

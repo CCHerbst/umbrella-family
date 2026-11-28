@@ -60,6 +60,12 @@ _SPLIT_DISC_RE = re.compile(
     r'|[_.-]cd0?[12]\b|(?:[-_(]\s*[12]\s*\)?\.(?:srt|vtt)$)',
     re.I,
 )
+_FOREIGN_REMUX_RE = re.compile(
+    r'(?i)(?:^|[\s._(\[-])(?:rus|ukr|exkinoray|iva|ita|fra|fre|ger|deu|spa|esp|pol|tur|kor|chi|chs|cht|ara|heb|dub|cam|hdts|telesync|ts|tc)(?:$|[\s._)\]-])'
+)
+_MAINSTREAM_REL_RE = re.compile(
+    r'(?i)(?:bluray|blu-ray|bdrip|brrip|remux|web-dl|webdl|webrip|amiable|yts|yify|sparks|geckos|framestor|ntb|flux|rarbg|fgt)'
+)
 
 
 def _is_allowed_sub_host(hostname, allowed_hosts=ALLOWED_SUB_HOSTS):
@@ -802,25 +808,28 @@ def _fetch_subdl_api(imdb_clean, media_type='movie', season=None, episode=None,
     def _rank(s):
         rname = '%s %s' % (s.get('release_name') or '', s.get('name') or '')
         ed_score = _edition_match_score(rname, edition)
+        foreign_pen = 1 if _FOREIGN_REMUX_RE.search(rname) else 0
+        mainstream_pen = 0 if _MAINSTREAM_REL_RE.search(rname) else 1
         full_season = 1 if int(s.get('full_season') or 0) else 0
         fps = str(s.get('fps') or '')
         fps_ok = 0 if ('23.976' in fps or '23.98' in fps or fps.startswith('24')) else 1
         hi = 1 if int(s.get('hi') or 0) else 0
-        return (ed_score, full_season, fps_ok, hi)
+        return (ed_score, foreign_pen, full_season, fps_ok, mainstream_pen, hi)
 
     candidates.sort(key=_rank)
     for item in candidates[:3]:
         rel_path = str(item.get('url') or '').strip()
         dl_url = 'https://dl.subdl.com' + rel_path
+        clean_src_url = dl_url.split('?', 1)[0]
         try:
             text = _http_get_text_allowed(
                 dl_url, ALLOWED_SUB_HOSTS, timeout=10.0, season=season, episode=episode,
             )
             if '-->' in text:
-                fname = str(item.get('release_name') or item.get('name') or os.path.basename(rel_path) or 'subdl.srt')
+                fname = str(item.get('release_name') or item.get('name') or os.path.basename(rel_path.split('?', 1)[0]) or 'subdl.srt')
                 return {
                     'text': text,
-                    'url': dl_url,
+                    'url': clean_src_url,
                     'filename': fname,
                     'language': (language or 'en').lower()[:2],
                     'fps': item.get('fps'),
@@ -949,6 +958,7 @@ def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episo
     def _rank(it):
         rname = '%s %s' % (it.get('SubFileName') or '', it.get('MovieReleaseName') or '')
         ed_score = _edition_match_score(rname, edition)
+        foreign_pen = 1 if _FOREIGN_REMUX_RE.search(rname) else 0
         dl_cnt = int(it.get('SubDownloadsCnt') or 0) if str(it.get('SubDownloadsCnt') or '').isdigit() else 0
         fps = str(it.get('MovieFPS') or '')
         fps_ok = 0 if ('23.976' in fps or '23.98' in fps or fps.startswith('24')) else 1
@@ -959,7 +969,7 @@ def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episo
                 rt_penalty = 2
             elif abs(runtime_seconds - last_ts) > 1200:
                 rt_penalty = 1
-        return (ed_score, rt_penalty, fps_ok, -dl_cnt)
+        return (ed_score, foreign_pen, rt_penalty, fps_ok, -dl_cnt)
 
     candidates.sort(key=_rank)
     for it in candidates[:4]:
@@ -996,7 +1006,8 @@ def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None
         return None
     imdb_clean = str(imdb_id).lower()
 
-    # Tier 1: SubDL API v1 (if configured)
+    # Tier 1: SubDL API v1 (if configured) — if it only returns a foreign re-mux, prefer OpenSubtitles canonical track
+    subdl_fallback = None
     if (subdl_api_key or os.environ.get('SUBDL_API_KEY') or '').strip():
         try:
             res = _fetch_subdl_api(
@@ -1004,7 +1015,10 @@ def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None
                 language=language, edition=edition, api_key=subdl_api_key,
             )
             if res:
-                return res
+                if _FOREIGN_REMUX_RE.search(str(res.get('filename') or '')):
+                    subdl_fallback = res
+                else:
+                    return res
         except Exception:
             pass
 
@@ -1030,6 +1044,9 @@ def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None
             return res
     except Exception:
         pass
+
+    if subdl_fallback:
+        return subdl_fallback
 
     # Tier 4: Stremio OpenSubtitles v3 addon catalog
     if media_type == 'episode':

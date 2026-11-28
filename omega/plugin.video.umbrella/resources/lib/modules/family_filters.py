@@ -492,9 +492,9 @@ class PlaybackFilter:
                 self.saved_audio = self.backend.muted()
                 if self.hide_subtitles:
                     self.saved_subtitles = self.backend.subtitles()
-            self.backend.set_muted(True)
-            if self.hide_subtitles:
-                self.backend.set_subtitles(False)
+                self.backend.set_muted(True)
+                if self.hide_subtitles:
+                    self.backend.set_subtitles(False)
         elif self.saved_audio is not None:
             self.backend.set_muted(self.saved_audio)
             if self.saved_subtitles is not None:

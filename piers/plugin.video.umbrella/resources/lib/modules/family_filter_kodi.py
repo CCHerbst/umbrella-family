@@ -27,6 +27,14 @@ CONTROLS_REQUEST = 'umbrella.family.controls_request'
 FAMILY_SKIN = 'skin.estuary.family'
 
 
+def _family_log(message):
+    """Privacy-safe LOGINFO diagnostics (never pass stream URLs, tokens, or credentials)."""
+    try:
+        xbmc.log('Umbrella Family: ' + str(message), getattr(xbmc, 'LOGINFO', 1))
+    except Exception:
+        pass
+
+
 class BackToChooser(FilterError):
     """User backed out or declined a fallback; return to the Filters chooser in Ask mode."""
 
@@ -240,19 +248,35 @@ def auto_align_cleancut(player, url, data, stream_info=None, stream_info_getter=
                 target_srt, target_source = None, None
 
         if not target_srt or _cancelled():
+            _family_log('CleanCut auto-align skipped (no matching stream captions found)')
             return None, stream_info
 
         from resources.lib.modules.family_filter_sync import align_subtitles
         report = align_subtitles(anchor_srt, target_srt)
+        tmap = report.get('time_map') or {}
+        offset_hint = ''
+        try:
+            if tmap.get('mode') == 'affine':
+                offset_hint = '%+.1fs' % float(tmap.get('offset') or 0.0)
+            elif tmap.get('mode') == 'piecewise' and tmap.get('anchors'):
+                a0 = tmap['anchors'][0]
+                offset_hint = '%+.1fs' % (float(a0[1]) - float(a0[0]))
+        except Exception:
+            offset_hint = ''
+        if report.get('detected_fps_change'):
+            offset_hint = (offset_hint + ' · ' if offset_hint else '') + str(report['detected_fps_change'])
+        short_desc = ('%s · %s' % (offset_hint, target_source)) if offset_hint else target_source
+        _family_log('CleanCut auto-aligned via %s (%s)' % (target_source, report['summary']))
         return {
-            'time_map': report['time_map'],
+            'time_map': tmap,
             'summary': 'Auto-aligned (%s · %s)' % (target_source, report['summary']),
-            'short_summary': '%s · %s' % (target_source, report['summary']),
+            'short_summary': short_desc,
             'unreviewed_gaps': report.get('unreviewed_gaps') or [],
             'target_source': target_source,
             'report': report,
         }, stream_info
-    except Exception:
+    except Exception as exc:
+        _family_log('CleanCut auto-align skipped (%s)' % exc)
         return None, stream_info
     finally:
         try:
@@ -728,7 +752,13 @@ def _prepare_provider(player, url, path, release, is_episode, season, episode, e
                 'Selected filter: ' + metadata.get('filename', 'Not supplied') + '\n'
                 'Title/edition cannot be inferred from timestamps. Combined episodes and next-episode autoplay are not supported.'):
             raise BackToChooser('Episode identity was not confirmed; playback was not started')
-    thresholds = {key: int(control.setting('family.' + key) or '1') for key in CATEGORIES}
+    if provider == 'custom_server':
+        # CleanCut versions are already curated per viewer profile in CleanCut Studio;
+        # honor every enabled segment in the chosen version instead of dropping scenes
+        # via unrelated global Kodi category sliders (e.g. fear=0, violence=3).
+        thresholds = {key: 1 for key in CATEGORIES}
+    else:
+        thresholds = {key: int(control.setting('family.' + key) or '1') for key in CATEGORIES}
     if data['source'] == 'VideoSkip import':
         # VideoSkip combines sex/nudity. Either enabled category must cover it;
         # use the more inclusive threshold and disclose this in the review.
@@ -1086,6 +1116,7 @@ class Backend:
         self.player = player
 
     def seek(self, seconds):
+        _family_log('SKIP seek -> %s (%.2fs)' % (clock(seconds), float(seconds)))
         self.player.seekTime(seconds)
 
     def stop(self):
@@ -1098,6 +1129,7 @@ class Backend:
 
     def set_muted(self, muted):
         # An explicit boolean avoids toggling a user's pre-existing mute state.
+        _family_log('MUTE %s' % ('ON' if muted else 'OFF'))
         response = loads(xbmc.executeJSONRPC(dumps({'jsonrpc': '2.0', 'id': 1,
             'method': 'Application.SetMute', 'params': {'mute': bool(muted)}})))
         if 'error' in response:
@@ -1169,6 +1201,12 @@ class Session:
                 raise FilterError('Player stream identity changed; filters could not be attached')
             if isinstance(self.engine, PlaybackFilter):
                 self._attach_sanitized_cc()
+            skips = self.timeline.get('skip') or []
+            mutes = self.timeline.get('mute') or []
+            first_skip = ('%s-%s' % (clock(skips[0][0]), clock(skips[0][1]))) if skips else 'none'
+            first_mute = ('%s-%s' % (clock(mutes[0][0]), clock(mutes[0][1]))) if mutes else 'none'
+            _family_log('Session started (mode=%s, skips=%d [first %s], mutes=%d [first %s])' % (
+                getattr(self, 'mode', 'filtered'), len(skips), first_skip, len(mutes), first_mute))
             control.homeWindow.setProperty(OWNER, self.token)
             self.thread = Thread(target=self._run)
             self.thread.daemon = True

@@ -788,6 +788,23 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertEqual(len(payload['results']), 2)
         self.assertEqual(payload['results'][0]['title'], 'Titanic')
 
+    def test_subtitle_waterfall_prefers_mainstream_over_foreign_remux(self):
+        foreign_subdl = {
+            'text': SAMPLE_SRT_MIXED, 'url': 'https://dl.subdl.com/subtitle/1.zip',
+            'filename': 'Titanic ( 1997 ) HDR, 4K IVA(RUS.UKR.ENG) ExKinoRay.en',
+            'language': 'en', 'provider': 'subdl', 'providerLabel': 'SubDL',
+        }
+        canonical_os = {
+            'text': SAMPLE_SRT_MIXED, 'url': 'https://dl.opensubtitles.org/en/download/file/1.gz',
+            'filename': 'Titanic.1997.720p.BluRay.X264-AMIABLE.srt',
+            'language': 'en', 'provider': 'opensubtitles_public', 'providerLabel': 'Public OpenSubtitles',
+        }
+        with unittest.mock.patch.object(evidence, '_fetch_subdl_api', return_value=foreign_subdl), \
+             unittest.mock.patch.object(evidence, '_fetch_opensubtitles_v1', return_value=None), \
+             unittest.mock.patch.object(evidence, '_fetch_opensubtitles_rest', return_value=canonical_os):
+            chosen = evidence.fetch_public_subtitle('tt0120338', subdl_api_key='fake')
+        self.assertEqual(chosen['filename'], 'Titanic.1997.720p.BluRay.X264-AMIABLE.srt')
+
 
 class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
     def test_search_parental_guides_omits_response_format_and_falls_back_to_online_and_prose(self):

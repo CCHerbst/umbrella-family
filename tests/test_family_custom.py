@@ -566,6 +566,9 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
 
         # 5. Extra-footage cut warning DOES pause with a focused warning confirmation dialog
         self.values['family.audit_next'] = '0'
+        # Verify CleanCut honors ALL enabled CleanCut categories even when global Kodi sliders disable fear/other/drugs!
+        self.values['family.fear'] = '0'
+        self.values['family.violence'] = '3'
         self.control.dialog.yesnocustom.reset_mock()
         self.control.dialog.yesnocustom.return_value = 1
         fake_auto = ({
@@ -581,6 +584,8 @@ class FilterStudioLiveEndToEndTests(unittest.TestCase):
              unittest.mock.patch.object(self.kodi, 'auto_align_cleancut', return_value=fake_auto):
             warn_session = self.kodi.prepare(self.player, stream_url)
         self.assertIsNotNone(warn_session)
+        # Fear skip MUST still be present despite family.fear == '0' in global settings!
+        self.assertEqual(len(warn_session.timeline['skip']), 1)
         self.control.dialog.yesnocustom.assert_called_once()
         self.assertIn('EXTRA FOOTAGE', self.control.dialog.yesnocustom.call_args.args[1])
 
