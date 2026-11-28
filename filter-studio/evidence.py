@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import zipfile
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
@@ -19,19 +20,50 @@ from guide_schema import (
 )
 from language_detector import _SUBTITLE_AD_RE, parse_subtitle_cues
 
-USER_AGENT = 'UmbrellaFamilyFilterStudio/2.0'
+USER_AGENT = 'CleanCutStudio v2.0'
 OPENSUBTITLES_REST_UA = 'TemporaryUserAgent'
 MAX_SUBTITLE_BYTES = 2 * 1024 * 1024
+MAX_SUBTITLE_ZIP_BYTES = 4 * 1024 * 1024
 ALLOWED_SUB_HOSTS = frozenset((
-    'opensubtitles-v3.strem.io',
-    'subs5.strem.io',
+    'dl.subdl.com',
+    'api.subdl.com',
+    'api.opensubtitles.com',
+    'dl.opensubtitles.com',
     'dl.opensubtitles.org',
     'rest.opensubtitles.org',
+    'opensubtitles-v3.strem.io',
+    'subs5.strem.io',
 ))
 ISO2_TO_ISO3 = {
     'en': 'eng', 'es': 'spa', 'fr': 'fre', 'de': 'ger', 'it': 'ita',
     'pt': 'por', 'nl': 'dut', 'ru': 'rus', 'ja': 'jpn', 'ko': 'kor', 'zh': 'chi',
 }
+
+EDITION_PATTERNS = (
+    ('Extended', r'\b(extended|ext\.?\s*cut|extended\.?\s*edition)\b'),
+    ("Director's Cut", r"\b(director'?s?\.?\s*cut|d\.?c\.?)\b"),
+    ('Final Cut', r'\b(final\.?\s*cut)\b'),
+    ('Unrated', r'\b(unrated)\b'),
+    ('Special Edition', r'\b(special\.?\s*edition)\b'),
+    ('Ultimate Edition', r'\b(ultimate\.?\s*(?:edition|cut))\b'),
+    ('Theatrical', r'\b(theatrical)\b'),
+    ('IMAX', r'\b(imax)\b'),
+    ('Remastered / 4K', r'\b(remastered|2160p|uhd|4k)\b'),
+    ('Streaming', r'\b(web-?dl|webrip|nf|amzn|dsnp|atvp|hmax|streaming)\b'),
+    ('Broadcast / TV', r'\b(hdtv|pdtv|tvrip|broadcast)\b'),
+)
+NON_THEATRICAL_CUTS = frozenset((
+    'Extended', "Director's Cut", 'Final Cut', 'Unrated', 'Special Edition', 'Ultimate Edition',
+))
+
+
+def _is_allowed_sub_host(hostname, allowed_hosts=ALLOWED_SUB_HOSTS):
+    host = (hostname or '').lower()
+    if host in allowed_hosts:
+        return True
+    if host.endswith('.opensubtitles.com') or host.endswith('.opensubtitles.org') or host.endswith('.subdl.com'):
+        return True
+    return False
 
 
 def _http_get_json(url, headers=None, timeout=6.0, max_bytes=524288):
@@ -43,29 +75,83 @@ def _http_get_json(url, headers=None, timeout=6.0, max_bytes=524288):
         return json.loads(resp.read(max_bytes).decode('utf-8', 'ignore'))
 
 
-def _http_get_text_allowed(url, allowed_hosts, timeout=8.0, max_bytes=MAX_SUBTITLE_BYTES, user_agent=None):
-    parsed = urlsplit(url)
-    if parsed.scheme != 'https' or (parsed.hostname or '').lower() not in allowed_hosts:
-        raise ValueError('Disallowed subtitle host: %s' % parsed.hostname)
-    req = Request(url, headers={'User-Agent': user_agent or USER_AGENT, 'Accept': '*/*'})
+def _http_post_json(url, payload, headers=None, timeout=8.0, max_bytes=262144):
+    hdrs = {'User-Agent': USER_AGENT, 'Accept': 'application/json', 'Content-Type': 'application/json'}
+    if headers:
+        hdrs.update(headers)
+    req = Request(url, data=json.dumps(payload).encode('utf-8'), headers=hdrs, method='POST')
     with urlopen(req, timeout=timeout) as resp:
-        final_host = (urlsplit(resp.geturl()).hostname or '').lower()
-        if final_host not in allowed_hosts:
-            raise ValueError('Redirected to disallowed subtitle host: %s' % final_host)
-        raw = resp.read(max_bytes + 1)
-        if len(raw) > max_bytes:
-            raise ValueError('Subtitle download exceeded 2 MiB safety limit')
-    if raw[:2] == b'\x1f\x8b':
-        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
-            raw = gz.read(max_bytes + 1)
-        if len(raw) > max_bytes:
-            raise ValueError('Decompressed subtitle exceeded 2 MiB safety limit')
+        return json.loads(resp.read(max_bytes).decode('utf-8', 'ignore'))
+
+
+def _decode_subtitle_bytes(raw):
     if raw.lstrip().startswith(b'<') and b'<html' in raw[:512].lower():
         raise ValueError('Subtitle endpoint returned HTML instead of subtitle text')
     try:
         return raw.decode('utf-8-sig')
     except UnicodeDecodeError:
         return raw.decode('cp1252', 'replace')
+
+
+def _extract_srt_from_zip(raw_zip, season=None, episode=None, max_bytes=MAX_SUBTITLE_BYTES):
+    """Safely extract the best .srt/.vtt member from a downloaded ZIP archive with strict size caps."""
+    with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+        members = [
+            info for info in zf.infolist()
+            if not info.is_dir() and info.filename.lower().endswith(('.srt', '.vtt'))
+            and '__macosx' not in info.filename.lower()
+        ]
+        if not members:
+            raise ValueError('Subtitle ZIP archive contained no .srt or .vtt files')
+
+        ep_re = None
+        if season is not None and episode is not None:
+            ep_re = re.compile(r's0*%d[ ._-]*e0*%d\b|\b%dx0*%d\b' % (int(season), int(episode), int(season), int(episode)), re.I)
+
+        def _member_rank(info):
+            name = info.filename
+            ep_hit = 0 if (ep_re and ep_re.search(name)) else 1
+            is_srt = 0 if name.lower().endswith('.srt') else 1
+            return (ep_hit, is_srt, -info.file_size)
+
+        members.sort(key=_member_rank)
+        chosen = members[0]
+        with zf.open(chosen) as fh:
+            data = fh.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ValueError('Extracted subtitle exceeded 2 MiB safety limit')
+        return _decode_subtitle_bytes(data), os.path.basename(chosen.filename)
+
+
+def _http_get_text_allowed(url, allowed_hosts=ALLOWED_SUB_HOSTS, timeout=8.0,
+                           max_bytes=MAX_SUBTITLE_BYTES, user_agent=None, headers=None,
+                           season=None, episode=None):
+    parsed = urlsplit(url)
+    if parsed.scheme != 'https' or not _is_allowed_sub_host(parsed.hostname, allowed_hosts):
+        raise ValueError('Disallowed subtitle host: %s' % parsed.hostname)
+    hdrs = {'User-Agent': user_agent or USER_AGENT, 'Accept': '*/*'}
+    if headers:
+        hdrs.update(headers)
+    req = Request(url, headers=hdrs)
+    read_cap = max(max_bytes, MAX_SUBTITLE_ZIP_BYTES)
+    with urlopen(req, timeout=timeout) as resp:
+        final_host = (urlsplit(resp.geturl()).hostname or '').lower()
+        if not _is_allowed_sub_host(final_host, allowed_hosts):
+            raise ValueError('Redirected to disallowed subtitle host: %s' % final_host)
+        raw = resp.read(read_cap + 1)
+        if len(raw) > read_cap:
+            raise ValueError('Subtitle download exceeded safety limit')
+    if raw[:2] == b'PK':
+        text, _ = _extract_srt_from_zip(raw, season=season, episode=episode, max_bytes=max_bytes)
+        return text
+    if raw[:2] == b'\x1f\x8b':
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+            raw = gz.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError('Decompressed subtitle exceeded 2 MiB safety limit')
+    elif len(raw) > max_bytes:
+        raise ValueError('Subtitle download exceeded 2 MiB safety limit')
+    return _decode_subtitle_bytes(raw)
 
 
 def _sha256_short(text):
@@ -167,15 +253,17 @@ def tmdb_lookup(title=None, media_type='movie', release_year=None, imdb_id=None,
             if isinstance(g, dict) and g.get('name')
         ][:6]
         cert = None
+        release_notes = []
         for rd_entry in ((detail.get('release_dates') or {}).get('results') or []):
-            if str(rd_entry.get('iso_3166_1') or '').upper() == 'US':
-                for rel in (rd_entry.get('release_dates') or []):
+            is_us = str(rd_entry.get('iso_3166_1') or '').upper() == 'US'
+            for rel in (rd_entry.get('release_dates') or []):
+                if is_us and not cert:
                     c = str(rel.get('certification') or '').strip()
                     if c:
                         cert = c[:20]
-                        break
-            if cert:
-                break
+                note = str(rel.get('note') or '').strip()
+                if note and note not in release_notes:
+                    release_notes.append(note[:80])
         return {
             'status': 'resolved',
             'media': {
@@ -194,6 +282,7 @@ def tmdb_lookup(title=None, media_type='movie', release_year=None, imdb_id=None,
                 'certification': cert,
             },
             'overview': sanitize_clinical_text(detail.get('overview') or '', 400),
+            'releaseNotes': release_notes[:20],
             'provider': 'tmdb',
         }
 
@@ -288,6 +377,7 @@ def resolve_media_identity(request, tmdb_api_key=None, fetcher_tmdb=None, fetche
 
     limitations = []
     overview = ''
+    release_notes = []
     resolved_media = None
 
     # 1. Try TMDB first if key is available (authoritative runtimes + episode titles!)
@@ -307,6 +397,7 @@ def resolve_media_identity(request, tmdb_api_key=None, fetcher_tmdb=None, fetche
             if t_res.get('status') == 'resolved':
                 resolved_media = dict(t_res['media'])
                 overview = t_res.get('overview') or ''
+                release_notes = list(t_res.get('releaseNotes') or [])
     except Exception:
         limitations.append('TMDB metadata lookup unavailable; falling back to IMDb/request identity.')
 
@@ -376,11 +467,15 @@ def resolve_media_identity(request, tmdb_api_key=None, fetcher_tmdb=None, fetche
         'status': 'resolved',
         'media': resolved_media,
         'overview': overview,
+        'releaseNotes': release_notes,
         'limitations': limitations,
     }
 
 
-# --- Stage B: Public Time-Aligned Subtitle Retrieval (OpenSubtitles REST + Stremio fallback) ---
+# --- Stage B: Edition Matching, Cut Discovery, and 3-Tier Subtitle Waterfall ---
+# Tier 1: SubDL API v1 (SUBDL_API_KEY / X-SubDL-Key)
+# Tier 2: OpenSubtitles.com REST API v1 (OPENSUBTITLES_API_KEY / X-OpenSubtitles-Key)
+# Tier 3: Zero-key Public OpenSubtitles REST (rest.opensubtitles.org) -> Stremio fallback
 def _parse_hms_approx(text):
     m = re.match(r'^(\d{1,2}):(\d{2}):(\d{2})', str(text or '').strip())
     if not m:
@@ -388,9 +483,275 @@ def _parse_hms_approx(text):
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
 
 
+def _detect_edition_tags(text):
+    """Return canonical edition labels matched in a release filename or TMDB note."""
+    found = []
+    s = str(text or '')
+    for label, pat in EDITION_PATTERNS:
+        if re.search(pat, s, re.I):
+            found.append(label)
+    return found
+
+
+def _edition_match_score(release_name, requested_edition):
+    """Score how closely a subtitle release matches the requested Edition/Cut (lower is better)."""
+    req = str(requested_edition or '').strip()
+    tags = set(_detect_edition_tags(release_name))
+    if not req:
+        return 0 if not (tags & NON_THEATRICAL_CUTS) else 1
+
+    req_tags = set(_detect_edition_tags(req))
+    req_low = req.lower()
+
+    # Theatrical: strongly prefer explicit Theatrical or clean untagged releases; penalize alternate cuts!
+    if 'theatrical' in req_low:
+        if 'Theatrical' in tags and not (tags & NON_THEATRICAL_CUTS):
+            return 0
+        if not (tags & NON_THEATRICAL_CUTS):
+            return 1
+        return 3
+
+    # Streaming: prefer WEB-DL/WEBRip/streaming tags or clean untagged without alt-cut mismatch
+    if 'streaming' in req_low:
+        if 'Streaming' in tags and not (tags & NON_THEATRICAL_CUTS):
+            return 0
+        if not (tags & NON_THEATRICAL_CUTS):
+            return 1
+        return 3
+
+    # Specific named cut (Extended, Director's Cut, Final Cut, Unrated, Special Edition, IMAX, 4K...)
+    if req_tags:
+        if req_tags & tags:
+            return 0
+        if not (tags & NON_THEATRICAL_CUTS):
+            return 2
+        return 3
+
+    # Custom free-text edition: match significant tokens
+    tokens = [w for w in re.findall(r'[a-z0-9]{3,}', req_low) if w not in ('edition', 'version', 'cut', 'release')]
+    if tokens and all(tok in str(release_name or '').lower() for tok in tokens):
+        return 0
+    return 1
+
+
+def discover_editions(imdb_id, media_type='movie', tmdb_notes=None,
+                      subdl_api_key=None, opensubtitles_api_key=None):
+    """Discover likely Editions/Cuts for a movie from TMDB release notes & subtitle release tags.
+
+    Returns ordered list of dicts: [{"label": "Theatrical", "detected": True, "hint": "~02:50", "source": "..."}]
+    """
+    if media_type == 'episode':
+        return [
+            {'label': 'Streaming', 'detected': True, 'hint': 'default for episodes', 'source': 'default'},
+            {'label': 'Broadcast / TV', 'detected': False, 'hint': '', 'source': 'preset'},
+            {'label': 'Blu-ray / 4K UHD', 'detected': False, 'hint': '', 'source': 'preset'},
+        ]
+
+    discovered = {}
+
+    def _record(label, dl_score=0, hint='', source='subtitles'):
+        prev = discovered.get(label)
+        if prev is None or dl_score > prev['score'] or (hint and not prev['hint']):
+            discovered[label] = {
+                'label': label,
+                'detected': True,
+                'hint': hint or (prev['hint'] if prev else ''),
+                'score': max(dl_score, prev['score'] if prev else 0),
+                'source': source,
+            }
+
+    # 1. Inspect TMDB release notes (free, already fetched!)
+    for note in (tmdb_notes or []):
+        for tag in _detect_edition_tags(note):
+            if tag in ('Theatrical', 'Extended', "Director's Cut", 'Final Cut', 'Unrated',
+                       'Special Edition', 'Ultimate Edition', 'IMAX', 'Remastered / 4K'):
+                _record(tag, dl_score=5000, hint='TMDB', source='tmdb')
+
+    # 2. Inspect public OpenSubtitles release tags & last-timestamp hints
+    if imdb_id and re.fullmatch(r'tt\d{7,10}', str(imdb_id).lower()):
+        imdb_digits = str(imdb_id).lower()[2:]
+        try:
+            url = 'https://rest.opensubtitles.org/search/imdbid-%s/sublanguageid-eng' % imdb_digits
+            items = _http_get_json(url, headers={'User-Agent': OPENSUBTITLES_REST_UA}, timeout=5.0, max_bytes=786432)
+            if isinstance(items, list):
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    if str(it.get('SubFormat') or '').lower() != 'srt' or str(it.get('SubActualCD') or '1') != '1':
+                        continue
+                    name = '%s %s' % (it.get('SubFileName') or '', it.get('MovieReleaseName') or '')
+                    dl = int(it.get('SubDownloadsCnt') or 0) if str(it.get('SubDownloadsCnt') or '').isdigit() else 0
+                    ts_raw = str(it.get('SubLastTS') or '').strip()
+                    hint = ('~' + ts_raw[:5]) if re.match(r'^\d{2}:\d{2}:\d{2}', ts_raw) else ''
+                    tags = [t for t in _detect_edition_tags(name) if t not in ('Streaming', 'Broadcast / TV')]
+                    if tags:
+                        for t in tags:
+                            _record(t, dl_score=dl, hint=hint, source='opensubtitles')
+                    else:
+                        _record('Theatrical', dl_score=dl, hint=hint, source='opensubtitles')
+        except Exception:
+            pass
+
+    # Always ensure Theatrical is present first as default for movies
+    if 'Theatrical' not in discovered:
+        _record('Theatrical', dl_score=1, hint='default', source='default')
+
+    ordered = sorted(
+        discovered.values(),
+        key=lambda d: (0 if d['label'] == 'Theatrical' else 1, -d['score'], d['label']),
+    )
+    return [{'label': d['label'], 'detected': d['detected'], 'hint': d['hint'], 'source': d['source']} for d in ordered[:8]]
+
+
+def _fetch_subdl_api(imdb_clean, media_type='movie', season=None, episode=None,
+                     language='en', edition=None, api_key=None):
+    """Tier 1: SubDL API v1 (generous free tier: 2k searches / 50 downloads daily)."""
+    key = (api_key or os.environ.get('SUBDL_API_KEY') or '').strip()
+    if not key:
+        return None
+    lang_up = (language or 'en').upper()[:2]
+    params = {
+        'api_key': key,
+        'imdb_id': imdb_clean,
+        'languages': lang_up,
+        'type': 'tv' if media_type == 'episode' else 'movie',
+        'subs_per_page': '30',
+    }
+    if media_type == 'episode':
+        if season is None or episode is None:
+            return None
+        params['season_number'] = str(int(season))
+        params['episode_number'] = str(int(episode))
+
+    url = 'https://api.subdl.com/api/v1/subtitles?' + urlencode(params)
+    data = _http_get_json(url, timeout=8.0, max_bytes=1024 * 1024)
+    if not isinstance(data, dict) or not data.get('status'):
+        return None
+
+    subs = []
+    if isinstance(data.get('subtitles'), list):
+        subs.extend(data['subtitles'])
+    for res in (data.get('results') or []):
+        if isinstance(res, dict) and isinstance(res.get('subtitles'), list):
+            subs.extend(res['subtitles'])
+    candidates = [s for s in subs if isinstance(s, dict) and str(s.get('url') or '').startswith('/')]
+    if not candidates:
+        return None
+
+    def _rank(s):
+        rname = '%s %s' % (s.get('release_name') or '', s.get('name') or '')
+        ed_score = _edition_match_score(rname, edition)
+        full_season = 1 if int(s.get('full_season') or 0) else 0
+        fps = str(s.get('fps') or '')
+        fps_ok = 0 if ('23.976' in fps or '23.98' in fps or fps.startswith('24')) else 1
+        hi = 1 if int(s.get('hi') or 0) else 0
+        return (ed_score, full_season, fps_ok, hi)
+
+    candidates.sort(key=_rank)
+    for item in candidates[:3]:
+        rel_path = str(item.get('url') or '').strip()
+        dl_url = 'https://dl.subdl.com' + rel_path
+        try:
+            text = _http_get_text_allowed(
+                dl_url, ALLOWED_SUB_HOSTS, timeout=10.0, season=season, episode=episode,
+            )
+            if '-->' in text:
+                fname = str(item.get('release_name') or item.get('name') or os.path.basename(rel_path) or 'subdl.srt')
+                return {
+                    'text': text,
+                    'url': dl_url,
+                    'filename': fname,
+                    'language': (language or 'en').lower()[:2],
+                    'fps': item.get('fps'),
+                    'provider': 'subdl',
+                    'providerLabel': 'SubDL',
+                }
+        except Exception:
+            continue
+    return None
+
+
+def _fetch_opensubtitles_v1(imdb_clean, media_type='movie', season=None, episode=None,
+                            language='en', edition=None, api_key=None):
+    """Tier 2: Official OpenSubtitles.com REST API v1 (requires Api-Key header)."""
+    key = (api_key or os.environ.get('OPENSUBTITLES_API_KEY') or '').strip()
+    if not key:
+        return None
+    lang2 = (language or 'en').lower()[:2]
+    imdb_num = imdb_clean[2:]
+    params = {'languages': lang2, 'order_by': 'download_count', 'order_direction': 'desc'}
+    if media_type == 'episode':
+        if season is None or episode is None:
+            return None
+        params['parent_imdb_id'] = imdb_num
+        params['season_number'] = str(int(season))
+        params['episode_number'] = str(int(episode))
+        params['type'] = 'episode'
+    else:
+        params['imdb_id'] = imdb_num
+        params['type'] = 'movie'
+
+    hdrs = {'Api-Key': key, 'User-Agent': USER_AGENT, 'Accept': 'application/json'}
+    search_url = 'https://api.opensubtitles.com/api/v1/subtitles?' + urlencode(params)
+    data = _http_get_json(search_url, headers=hdrs, timeout=8.0, max_bytes=1024 * 1024)
+    items = data.get('data') if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+
+    candidates = []
+    for row in items:
+        attrs = row.get('attributes') if isinstance(row, dict) else None
+        if not isinstance(attrs, dict):
+            continue
+        files = attrs.get('files') or []
+        if not files or not isinstance(files[0], dict) or not files[0].get('file_id'):
+            continue
+        candidates.append((attrs, files[0]))
+    if not candidates:
+        return None
+
+    def _rank(pair):
+        attrs, f0 = pair
+        rname = '%s %s' % (attrs.get('release') or '', f0.get('file_name') or '')
+        ed_score = _edition_match_score(rname, edition)
+        trusted = 0 if attrs.get('from_trusted') else 1
+        fps = str(attrs.get('fps') or '')
+        fps_ok = 0 if ('23.976' in fps or '23.98' in fps or fps.startswith('24')) else 1
+        dl_cnt = int(attrs.get('download_count') or 0)
+        return (ed_score, trusted, fps_ok, -dl_cnt)
+
+    candidates.sort(key=_rank)
+    for attrs, f0 in candidates[:3]:
+        try:
+            dl_meta = _http_post_json(
+                'https://api.opensubtitles.com/api/v1/download',
+                {'file_id': int(f0['file_id']), 'sub_format': 'srt'},
+                headers=hdrs,
+                timeout=8.0,
+            )
+            link = str(dl_meta.get('link') or '').strip()
+            if not link.startswith('https://'):
+                continue
+            text = _http_get_text_allowed(link, ALLOWED_SUB_HOSTS, timeout=10.0)
+            if '-->' in text:
+                fname = str(dl_meta.get('file_name') or f0.get('file_name') or attrs.get('release') or 'opensubtitles.srt')
+                return {
+                    'text': text,
+                    'url': link,
+                    'filename': fname,
+                    'language': lang2,
+                    'fps': attrs.get('fps'),
+                    'provider': 'opensubtitles_v1',
+                    'providerLabel': 'OpenSubtitles.com',
+                }
+        except Exception:
+            continue
+    return None
+
+
 def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episode=None,
-                              language='en', runtime_seconds=None):
-    """Query rest.opensubtitles.org (public, zero account required) and download the best single-CD SRT."""
+                              language='en', runtime_seconds=None, edition=None):
+    """Tier 3: Public rest.opensubtitles.org (zero account required) -> dl.opensubtitles.org."""
     imdb_digits = imdb_clean[2:]  # strip 'tt'
     iso3 = ISO2_TO_ISO3.get((language or 'en').lower()[:2], 'eng')
     if media_type == 'episode':
@@ -423,6 +784,8 @@ def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episo
         return None
 
     def _rank(it):
+        rname = '%s %s' % (it.get('SubFileName') or '', it.get('MovieReleaseName') or '')
+        ed_score = _edition_match_score(rname, edition)
         dl_cnt = int(it.get('SubDownloadsCnt') or 0) if str(it.get('SubDownloadsCnt') or '').isdigit() else 0
         fps = str(it.get('MovieFPS') or '')
         fps_ok = 0 if ('23.976' in fps or '23.98' in fps or fps.startswith('24')) else 1
@@ -433,7 +796,7 @@ def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episo
                 rt_penalty = 2
             elif abs(runtime_seconds - last_ts) > 1200:
                 rt_penalty = 1
-        return (rt_penalty, fps_ok, -dl_cnt)
+        return (ed_score, rt_penalty, fps_ok, -dl_cnt)
 
     candidates.sort(key=_rank)
     for it in candidates[:4]:
@@ -449,6 +812,8 @@ def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episo
                     'filename': str(it.get('SubFileName') or it.get('IDSubtitleFile') or 'public.srt'),
                     'language': (language or 'en').lower()[:2],
                     'fps': it.get('MovieFPS'),
+                    'provider': 'opensubtitles_public',
+                    'providerLabel': 'Public OpenSubtitles',
                 }
         except Exception:
             continue
@@ -456,29 +821,54 @@ def _fetch_opensubtitles_rest(imdb_clean, media_type='movie', season=None, episo
 
 
 def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None,
-                          language='en', runtime_seconds=None):
-    """Fetch a public time-aligned SRT subtitle by IMDb ID (zero account required).
-
-    Tries rest.opensubtitles.org -> dl.opensubtitles.org first, then falls back to
-    opensubtitles-v3.strem.io if needed.
-    Returns dict {text, url, filename, language, fps} or None if unavailable.
+                          language='en', runtime_seconds=None, edition=None,
+                          subdl_api_key=None, opensubtitles_api_key=None):
+    """Fetch the best edition-matched time-aligned SRT using a 3-tier waterfall:
+      1. SubDL API v1 (when SUBDL_API_KEY / session key configured — generous 50/day free tier)
+      2. OpenSubtitles.com REST API v1 (when OPENSUBTITLES_API_KEY / session key configured)
+      3. Zero-key Public OpenSubtitles REST -> Stremio fallback
+    Returns dict {text, url, filename, language, fps, provider, providerLabel} or None.
     """
     if not imdb_id or not re.fullmatch(r'tt\d{7,10}', str(imdb_id).lower()):
         return None
     imdb_clean = str(imdb_id).lower()
 
-    # 1. Primary: OpenSubtitles public REST -> dl.opensubtitles.org (.gz SRT)
+    # Tier 1: SubDL API v1 (if configured)
+    if (subdl_api_key or os.environ.get('SUBDL_API_KEY') or '').strip():
+        try:
+            res = _fetch_subdl_api(
+                imdb_clean, media_type=media_type, season=season, episode=episode,
+                language=language, edition=edition, api_key=subdl_api_key,
+            )
+            if res:
+                return res
+        except Exception:
+            pass
+
+    # Tier 2: OpenSubtitles.com REST API v1 (if configured)
+    if (opensubtitles_api_key or os.environ.get('OPENSUBTITLES_API_KEY') or '').strip():
+        try:
+            res = _fetch_opensubtitles_v1(
+                imdb_clean, media_type=media_type, season=season, episode=episode,
+                language=language, edition=edition, api_key=opensubtitles_api_key,
+            )
+            if res:
+                return res
+        except Exception:
+            pass
+
+    # Tier 3: Zero-key Public OpenSubtitles REST -> dl.opensubtitles.org (.gz SRT)
     try:
         res = _fetch_opensubtitles_rest(
             imdb_clean, media_type=media_type, season=season, episode=episode,
-            language=language, runtime_seconds=runtime_seconds,
+            language=language, runtime_seconds=runtime_seconds, edition=edition,
         )
         if res:
             return res
     except Exception:
         pass
 
-    # 2. Secondary fallback: Stremio OpenSubtitles v3 addon catalog
+    # Tier 4: Stremio OpenSubtitles v3 addon catalog
     if media_type == 'episode':
         if season is None or episode is None:
             return None
@@ -504,7 +894,9 @@ def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None
     def _rank(item):
         url = str(item.get('url') or '')
         fps = str(item.get('fps') or item.get('fpsMilli') or '')
+        rname = '%s %s' % (item.get('subtitleFileName') or '', item.get('movieReleaseName') or '')
         return (
+            _edition_match_score(rname, edition),
             0 if 'dl.opensubtitles.org' in url else 1,
             0 if '23.976' in fps or '23.98' in fps or '24' in fps else 1,
         )
@@ -521,6 +913,8 @@ def fetch_public_subtitle(imdb_id, media_type='movie', season=None, episode=None
                     'filename': str(item.get('subtitleFileName') or item.get('id') or 'public.srt'),
                     'language': (language or 'en').lower()[:2],
                     'fps': item.get('fps') or item.get('fpsMilli'),
+                    'provider': 'stremio_public',
+                    'providerLabel': 'Public Subtitles',
                 }
         except Exception:
             continue
@@ -534,6 +928,8 @@ def gather_evidence(
     web_search_fn=None,
     subtitle_fetcher=None,
     overview='',
+    subdl_api_key=None,
+    opensubtitles_api_key=None,
 ):
     """Stage B: Collect bounded, deduplicated, provenance-tagged EvidenceSource records.
 
@@ -629,7 +1025,7 @@ def gather_evidence(
                 supports='both' if has_tc else 'content', timecodes=has_tc,
             )
 
-    # 2. Public time-aligned subtitles (if none uploaded and enabled)
+    # 2. Public/API time-aligned subtitles (if none uploaded and enabled)
     if fetch_subtitles and not subtitle_records and media.get('imdb'):
         try:
             sub_fn = subtitle_fetcher or fetch_public_subtitle
@@ -641,6 +1037,9 @@ def gather_evidence(
                     episode=media.get('episodeNumber'),
                     language=media.get('language') or 'en',
                     runtime_seconds=media.get('runtimeSeconds'),
+                    edition=media.get('edition'),
+                    subdl_api_key=subdl_api_key,
+                    opensubtitles_api_key=opensubtitles_api_key,
                 )
             else:
                 sub = sub_fn(
@@ -651,10 +1050,11 @@ def gather_evidence(
                     language=media.get('language') or 'en',
                 )
             if sub and sub.get('text'):
+                prov_label = sub.get('providerLabel') or 'Public'
                 sid = _add_source(
                     'time_aligned_captions',
-                    'public_subtitles',
-                    'Public %s Subtitles (%s)' % ((sub.get('language') or 'en').upper(), sub.get('filename') or 'SRT'),
+                    sub.get('provider') or 'public_subtitles',
+                    '%s %s Subtitles (%s)' % (prov_label, (sub.get('language') or 'en').upper(), sub.get('filename') or 'SRT'),
                     sub['text'],
                     url=sub.get('url') or 'public-sub://opensubtitles',
                     edition_match='probable',

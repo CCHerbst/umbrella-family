@@ -30,7 +30,7 @@ from ai_pipeline import (
     GuideJobManager,
     apply_human_revisions_to_guide,
 )
-from evidence import imdb_autocomplete, resolve_media_identity
+from evidence import discover_editions, imdb_autocomplete, resolve_media_identity
 from formats import export_edl, export_mcf, export_skp, parse_pasted_table
 from guide_schema import (
     ALL_CATEGORIES,
@@ -103,7 +103,7 @@ def make_handler(
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Access-Control-Allow-Origin', '*')
             self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-            self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-OpenRouter-Key, X-TMDB-Key')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-OpenRouter-Key, X-TMDB-Key, X-SubDL-Key, X-OpenSubtitles-Key')
             if extra_headers:
                 for k, v in extra_headers.items():
                     self.send_header(k, v)
@@ -132,6 +132,14 @@ def make_handler(
         def _effective_openrouter_key(self):
             hdr = (self.headers.get('X-OpenRouter-Key') or '').strip()
             return hdr or os.environ.get('OPENROUTER_API_KEY') or None
+
+        def _effective_subdl_key(self):
+            hdr = (self.headers.get('X-SubDL-Key') or '').strip()
+            return hdr or os.environ.get('SUBDL_API_KEY') or None
+
+        def _effective_opensubtitles_key(self):
+            hdr = (self.headers.get('X-OpenSubtitles-Key') or '').strip()
+            return hdr or os.environ.get('OPENSUBTITLES_API_KEY') or None
 
         def do_OPTIONS(self):
             self._send(204, b'', 'text/plain')
@@ -166,6 +174,8 @@ def make_handler(
                 self._send_json(200, {
                     'openrouterConfigured': bool(os.environ.get('OPENROUTER_API_KEY') or llm_provider),
                     'tmdbConfigured': bool(tmdb_api_key or os.environ.get('TMDB_API_KEY')),
+                    'subdlConfigured': bool(os.environ.get('SUBDL_API_KEY')),
+                    'opensubtitlesConfigured': bool(os.environ.get('OPENSUBTITLES_API_KEY')),
                     'defaultModel': DEFAULT_OPENROUTER_MODEL,
                     'searchModel': DEFAULT_SEARCH_MODEL,
                     'jevModel': DEFAULT_JEV_MODEL,
@@ -198,6 +208,18 @@ def make_handler(
                 }
                 try:
                     res = resolve_media_identity(req_obj, tmdb_api_key=self._effective_tmdb_key())
+                    if res.get('status') == 'resolved' and res.get('media'):
+                        m = res['media']
+                        try:
+                            res['detectedEditions'] = discover_editions(
+                                m.get('imdb'),
+                                media_type=m.get('type') or 'movie',
+                                tmdb_notes=res.get('releaseNotes') or [],
+                                subdl_api_key=self._effective_subdl_key(),
+                                opensubtitles_api_key=self._effective_opensubtitles_key(),
+                            )
+                        except Exception:
+                            res['detectedEditions'] = []
                     self._send_json(200, res)
                 except ValueError as exc:
                     self._send_json(422, {'error': str(exc)})
@@ -324,6 +346,12 @@ def make_handler(
                 or_key = self._effective_openrouter_key()
                 if or_key:
                     req['_openrouterApiKey'] = or_key
+                subdl_key = self._effective_subdl_key()
+                if subdl_key:
+                    req['_subdlApiKey'] = subdl_key
+                os_key = self._effective_opensubtitles_key()
+                if os_key:
+                    req['_opensubtitlesApiKey'] = os_key
                 try:
                     submitted = jobs.submit(
                         req,

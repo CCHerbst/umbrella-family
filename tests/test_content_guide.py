@@ -798,6 +798,73 @@ class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
         self.assertEqual(listed[0]['certification'], 'PG-13')
         self.assertEqual(listed[0]['type'], 'movie')
 
+    def test_edition_scoring_zip_extraction_and_3tier_subtitle_waterfall(self):
+        # 1. Edition scorer strictly separates Theatrical vs Extended vs Final Cut
+        self.assertLess(
+            evidence._edition_match_score('LOTR.2001.1080p.BluRay.srt', 'Theatrical'),
+            evidence._edition_match_score('LOTR.2001.EXTENDED.1080p.BluRay.srt', 'Theatrical'),
+        )
+        self.assertEqual(evidence._edition_match_score('LOTR.2001.EXTENDED.1080p.BluRay.srt', 'Extended'), 0)
+        self.assertEqual(evidence._edition_match_score('Blade.Runner.Final.Cut.1982.BluRay.srt', 'Final Cut'), 0)
+
+        # 2. Safe ZIP extractor picks exact episode S01E02 from a SubDL season pack
+        import io as _io
+        import zipfile as _zf
+        buf = _io.BytesIO()
+        with _zf.ZipFile(buf, 'w') as z:
+            z.writestr('Show.S01E01.srt', '1\n00:00:01,000 --> 00:00:02,000\nEp 1 line\n')
+            z.writestr('Show.S01E02.srt', '1\n00:00:01,000 --> 00:00:02,000\nEp 2 line\n')
+        text, fname = evidence._extract_srt_from_zip(buf.getvalue(), season=1, episode=2)
+        self.assertEqual(fname, 'Show.S01E02.srt')
+        self.assertIn('Ep 2 line', text)
+
+        # 3. 3-tier waterfall: SubDL fails -> seamlessly falls back to OpenSubtitles.com v1 -> Public
+        order = []
+        orig_subdl = evidence._fetch_subdl_api
+        orig_osv1 = evidence._fetch_opensubtitles_v1
+        orig_pub = evidence._fetch_opensubtitles_rest
+        try:
+            def fail_subdl(*a, **kw):
+                order.append('subdl')
+                raise RuntimeError('SubDL 429')
+
+            def ok_osv1(*a, **kw):
+                order.append('opensubtitles_v1')
+                return {
+                    'text': '1\n00:00:10,000 --> 00:00:12,000\nHello world\n',
+                    'url': 'https://dl.opensubtitles.com/en/sub/1.srt',
+                    'filename': 'Titanic.Theatrical.srt',
+                    'language': 'en',
+                    'fps': 23.976,
+                    'provider': 'opensubtitles_v1',
+                    'providerLabel': 'OpenSubtitles.com',
+                }
+
+            evidence._fetch_subdl_api = fail_subdl
+            evidence._fetch_opensubtitles_v1 = ok_osv1
+            got = evidence.fetch_public_subtitle(
+                'tt0120338', edition='Theatrical', subdl_api_key='sd-key', opensubtitles_api_key='os-key',
+            )
+            self.assertEqual(order, ['subdl', 'opensubtitles_v1'])
+            self.assertEqual(got['provider'], 'opensubtitles_v1')
+
+            # Now simulate both API tiers failing -> falls back cleanly to zero-key public OpenSubtitles!
+            order.clear()
+            evidence._fetch_opensubtitles_v1 = lambda *a, **kw: (order.append('opensubtitles_v1'), None)[1]
+            evidence._fetch_opensubtitles_rest = lambda *a, **kw: (
+                order.append('public'),
+                {'text': '1\n00:00:10,000 --> 00:00:12,000\nPublic fallback\n', 'provider': 'opensubtitles_public', 'providerLabel': 'Public OpenSubtitles'},
+            )[1]
+            got2 = evidence.fetch_public_subtitle(
+                'tt0120338', edition='Theatrical', subdl_api_key='sd-key', opensubtitles_api_key='os-key',
+            )
+            self.assertEqual(order, ['subdl', 'opensubtitles_v1', 'public'])
+            self.assertEqual(got2['provider'], 'opensubtitles_public')
+        finally:
+            evidence._fetch_subdl_api = orig_subdl
+            evidence._fetch_opensubtitles_v1 = orig_osv1
+            evidence._fetch_opensubtitles_rest = orig_pub
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -299,16 +299,17 @@ class OpenRouterProvider:
             ep_part = ' Season %d Episode %d' % (media['seasonNumber'], media['episodeNumber'])
             if media.get('episodeTitle'):
                 ep_part += ' "%s"' % media['episodeTitle']
+        edition_part = (' (%s)' % media['edition']) if media.get('edition') else ''
         query = (
             'Search published parental content guides and official advisories (IMDb Parents Guide, Common Sense Media, '
-            'Kids-In-Mind, DoesTheDogDie, BBFC, MPAA) specifically for %s "%s" (%s)%s (IMDb: %s). '
+            'Kids-In-Mind, DoesTheDogDie, BBFC, MPAA) specifically for %s "%s" (%s)%s%s (IMDb: %s). '
             'List specific scenes and concerns across nudity, sexual content, violence, peril, death, suicide/self-harm, '
             'disturbing imagery, substance use, abuse, and profanity/language, including any scene timestamps ONLY if a '
             'published source explicitly lists them. Do NOT mix in scenes from other episodes or remakes. '
             'Return ONLY a valid JSON object (no markdown fences) with this exact structure: '
             '{"sources":[{"title":"...","url":"https://...","sourceClass":"published_timestamped_guide|official_advisory_or_review","editionMatch":"probable|unknown","text":"detailed factual summary of cited scenes and concerns"}]}'
             % (media.get('type', 'movie'), media.get('title', ''), media.get('releaseYear') or 'year unknown',
-               ep_part, media.get('imdb') or 'unknown')
+               edition_part, ep_part, media.get('imdb') or 'unknown')
         )
         messages = [
             {
@@ -738,6 +739,8 @@ def generate_content_guide(
 
     # Setup providers
     openrouter_key = request.get('_openrouterApiKey') or os.environ.get('OPENROUTER_API_KEY')
+    subdl_key = request.get('_subdlApiKey') or os.environ.get('SUBDL_API_KEY')
+    opensubtitles_key = request.get('_opensubtitlesApiKey') or os.environ.get('OPENSUBTITLES_API_KEY')
     model_choice = request.get('model') or DEFAULT_OPENROUTER_MODEL
     use_jev = bool(request.get('useJev', True))
     use_web_search = bool(request.get('useWebSearch', True))
@@ -765,6 +768,8 @@ def generate_content_guide(
         web_search_fn=search_adapter,
         subtitle_fetcher=subtitle_fetcher,
         overview=id_res.get('overview') or '',
+        subdl_api_key=subdl_key,
+        opensubtitles_api_key=opensubtitles_key,
     )
     sources = ev_bundle['sources']
     sources_by_id = {s['id']: s for s in sources}

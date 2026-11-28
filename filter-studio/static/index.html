@@ -613,6 +613,7 @@
           <div class="toolbar">
             <span class="badge" id="cfg-openrouter">OpenRouter: checking…</span>
             <span class="badge" id="cfg-tmdb">TMDB: checking…</span>
+            <span class="badge" id="cfg-subs">Subtitles: checking…</span>
           </div>
         </div>
 
@@ -659,8 +660,22 @@
 
         <div class="grid-4">
           <div>
-            <label class="field-label" for="g-edition">Edition / Cut</label>
-            <input class="input" id="g-edition" placeholder="e.g. Theatrical, Extended, Streaming">
+            <label class="field-label" for="g-edition-select">Edition / Cut</label>
+            <select class="select" id="g-edition-select">
+              <option value="Theatrical" selected>Theatrical (default)</option>
+              <option value="Extended">Extended</option>
+              <option value="Director's Cut">Director's Cut</option>
+              <option value="Final Cut">Final Cut</option>
+              <option value="Unrated">Unrated</option>
+              <option value="Special Edition">Special Edition</option>
+              <option value="IMAX">IMAX</option>
+              <option value="Remastered / 4K">Remastered / 4K</option>
+              <option value="Streaming">Streaming</option>
+              <option value="Broadcast / TV">Broadcast / TV</option>
+              <option value="">Unspecified</option>
+              <option value="__custom">Custom…</option>
+            </select>
+            <input class="input hidden" id="g-edition-custom" style="margin-top:6px;" placeholder="Enter custom cut (e.g. Disney+ IMAX)">
           </div>
           <div>
             <label class="field-label" for="g-runtime">Runtime (min, opt.)</label>
@@ -716,6 +731,14 @@
             <div>
               <label class="field-label" for="g-tmdb-key">Free TMDB API Key (optional)</label>
               <input class="input" id="g-tmdb-key" type="password" placeholder="Optional override for TMDB_API_KEY">
+            </div>
+            <div>
+              <label class="field-label" for="g-subdl-key">Free SubDL API Key (optional — 50 downloads/day)</label>
+              <input class="input" id="g-subdl-key" type="password" placeholder="Optional override for SUBDL_API_KEY">
+            </div>
+            <div>
+              <label class="field-label" for="g-os-key">OpenSubtitles.com API Key (optional — backup/VIP)</label>
+              <input class="input" id="g-os-key" type="password" placeholder="Optional override for OPENSUBTITLES_API_KEY">
             </div>
           </div>
         </details>
@@ -1332,8 +1355,12 @@
       const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
       const orKey = $('g-or-key')?.value?.trim();
       const tmdbKey = $('g-tmdb-key')?.value?.trim();
+      const subdlKey = $('g-subdl-key')?.value?.trim();
+      const osKey = $('g-os-key')?.value?.trim();
       if (orKey) headers['X-OpenRouter-Key'] = orKey;
       if (tmdbKey) headers['X-TMDB-Key'] = tmdbKey;
+      if (subdlKey) headers['X-SubDL-Key'] = subdlKey;
+      if (osKey) headers['X-OpenSubtitles-Key'] = osKey;
       const res = await fetch(url, { ...opts, headers });
       const ct = res.headers.get('content-type') || '';
       const data = ct.includes('application/json') ? await res.json() : await res.text();
@@ -1377,6 +1404,60 @@
     LANG_CATS.forEach(([id, lbl]) => { const o = document.createElement('option'); o.value = id; o.textContent = lbl; lg.appendChild(o); });
     catFilterEl.appendChild(vg); catFilterEl.appendChild(lg);
 
+    const STANDARD_MOVIE_EDITIONS = [
+      'Theatrical', 'Extended', "Director's Cut", 'Final Cut', 'Unrated',
+      'Special Edition', 'IMAX', 'Remastered / 4K', 'Streaming', 'Broadcast / TV',
+    ];
+    const STANDARD_EPISODE_EDITIONS = ['Streaming', 'Broadcast / TV', 'Blu-ray / 4K UHD', 'Extended'];
+    let editionUserCustomized = false;
+
+    function getSelectedEdition() {
+      const sel = $('g-edition-select');
+      if (!sel) return 'Theatrical';
+      if (sel.value === '__custom') return $('g-edition-custom')?.value?.trim() || null;
+      return sel.value || null;
+    }
+
+    function populateEditionDropdown(detectedEditions = [], mediaType = null, preserveSelection = false) {
+      const sel = $('g-edition-select');
+      if (!sel) return;
+      const mtype = mediaType || $('g-type').value || 'movie';
+      const defaultEd = mtype === 'episode' ? 'Streaming' : 'Theatrical';
+      const prevVal = preserveSelection ? sel.value : defaultEd;
+      const stdList = mtype === 'episode' ? STANDARD_EPISODE_EDITIONS : STANDARD_MOVIE_EDITIONS;
+
+      const detectedMap = new Map();
+      (detectedEditions || []).forEach(d => {
+        if (d && d.label && d.detected) detectedMap.set(d.label, d.hint || '');
+      });
+
+      const parts = [];
+      if (detectedMap.size) {
+        const detOpts = [];
+        detectedMap.forEach((hint, lbl) => {
+          const suffix = hint ? ` (${hint})` : '';
+          detOpts.push(`<option value="${esc(lbl)}">${esc(lbl)}${esc(suffix)}</option>`);
+        });
+        parts.push(`<optgroup label="Detected for this title">${detOpts.join('')}</optgroup>`);
+      }
+      const remaining = stdList.filter(lbl => !detectedMap.has(lbl));
+      const stdOpts = remaining.map(lbl => {
+        const suffix = (lbl === defaultEd && !detectedMap.size) ? ' (default)' : '';
+        return `<option value="${esc(lbl)}">${esc(lbl)}${suffix}</option>`;
+      });
+      stdOpts.push('<option value="">Unspecified</option>');
+      stdOpts.push('<option value="__custom">Custom…</option>');
+      parts.push(`<optgroup label="${detectedMap.size ? 'Other cuts' : 'Standard cuts'}">${stdOpts.join('')}</optgroup>`);
+      sel.innerHTML = parts.join('');
+
+      if ([...sel.options].some(o => o.value === prevVal)) {
+        sel.value = prevVal;
+      } else if ([...sel.options].some(o => o.value === defaultEd)) {
+        sel.value = defaultEd;
+      }
+      $('g-edition-custom')?.classList.toggle('hidden', sel.value !== '__custom');
+    }
+
     async function loadConfig() {
       try {
         const cfg = await api('/api/config');
@@ -1384,13 +1465,33 @@
         $('cfg-openrouter').className = 'badge ' + (cfg.openrouterConfigured ? 'badge-teal' : 'badge-amber');
         $('cfg-tmdb').textContent = cfg.tmdbConfigured ? 'TMDB: Ready' : 'TMDB: Optional (using IMDb)';
         $('cfg-tmdb').className = 'badge ' + (cfg.tmdbConfigured ? 'badge-teal' : 'badge-sky');
+        const subProviders = [];
+        if (cfg.subdlConfigured) subProviders.push('SubDL');
+        if (cfg.opensubtitlesConfigured) subProviders.push('OpenSubtitles.com');
+        const subEl = $('cfg-subs');
+        if (subEl) {
+          subEl.textContent = subProviders.length
+            ? `Subtitles: ${subProviders.join(' + ')} + Public`
+            : 'Subtitles: Public (add SubDL/OS key optional)';
+          subEl.className = 'badge ' + (subProviders.length ? 'badge-teal' : 'badge-sky');
+        }
         if (cfg.defaultModel && !$('g-model').value) $('g-model').value = cfg.defaultModel;
       } catch {}
     }
 
-    $('g-type').addEventListener('change', () => {
-      $('g-ep-fields').classList.toggle('hidden', $('g-type').value !== 'episode');
+    $('g-edition-select')?.addEventListener('change', () => {
+      editionUserCustomized = true;
+      $('g-edition-custom')?.classList.toggle('hidden', $('g-edition-select').value !== '__custom');
+      if ($('g-edition-select').value === '__custom') $('g-edition-custom')?.focus();
     });
+    $('g-type').addEventListener('change', () => {
+      const mtype = $('g-type').value;
+      $('g-ep-fields').classList.toggle('hidden', mtype !== 'episode');
+      if (!editionUserCustomized) {
+        populateEditionDropdown([], mtype, false);
+      }
+    });
+    populateEditionDropdown([], 'movie', false);
     $('g-sub-file').addEventListener('change', async e => {
       const file = e.target.files?.[0];
       if (!file) { uploadedSubText = ''; uploadedSubName = ''; return; }
@@ -2011,8 +2112,13 @@
           if (m.imdb) $('g-imdb').value = m.imdb;
           if (m.episodeTitle) $('g-eptitle').value = m.episodeTitle;
           if (m.runtimeSeconds) $('g-runtime').value = Math.round(m.runtimeSeconds / 60);
+          if (Array.isArray(res.detectedEditions) && res.detectedEditions.length) {
+            populateEditionDropdown(res.detectedEditions, m.type || $('g-type').value, editionUserCustomized);
+          }
           dd.classList.remove('open');
-          toast(`Resolved: ${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${m.runtimeSeconds ? ' · ' + Math.round(m.runtimeSeconds / 60) + ' min' : ''}`);
+          const cutsFound = (res.detectedEditions || []).filter(d => d.detected && d.label !== 'Theatrical').map(d => d.label);
+          const cutNote = cutsFound.length ? ` · Cuts detected: ${cutsFound.slice(0, 3).join(', ')}` : '';
+          toast(`Resolved: ${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${m.runtimeSeconds ? ' · ' + Math.round(m.runtimeSeconds / 60) + ' min' : ''}${cutNote}`);
         } else {
           dd.classList.remove('open');
         }
@@ -2109,7 +2215,7 @@
         seasonNumber: $('g-type').value === 'episode' && $('g-season').value !== '' ? Number($('g-season').value) : null,
         episodeNumber: $('g-type').value === 'episode' && $('g-episode').value !== '' ? Number($('g-episode').value) : null,
         episodeTitle: $('g-eptitle').value.trim() || null,
-        edition: $('g-edition').value.trim() || null,
+        edition: getSelectedEdition(),
         runtimeSeconds: $('g-runtime').value ? Number($('g-runtime').value) * 60 : null,
         audienceAge: Number($('g-age').value) || 13,
       };
