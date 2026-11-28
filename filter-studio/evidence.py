@@ -190,8 +190,74 @@ def imdb_autocomplete(query):
     return out
 
 
+def search_titles(query, api_key=None, limit=8):
+    """Fast live type-ahead search across Movies & TV Series (TMDB /search/multi with IMDb fallback)."""
+    q = str(query or '').strip()
+    if len(q) < 2:
+        return []
+    key = (api_key or os.environ.get('TMDB_API_KEY') or '').strip()
+    if key:
+        try:
+            url = 'https://api.themoviedb.org/3/search/multi?' + urlencode({
+                'api_key': key,
+                'query': q[:100],
+                'include_adult': 'false',
+            })
+            data = _http_get_json(url, timeout=4.0)
+            out = []
+            for row in (data.get('results') or []):
+                mt = str(row.get('media_type') or '').lower()
+                if mt not in ('movie', 'tv'):
+                    continue
+                tid = row.get('id')
+                title = str(row.get('name' if mt == 'tv' else 'title') or '').strip()
+                if not tid or not title:
+                    continue
+                date_str = str(row.get('first_air_date' if mt == 'tv' else 'release_date') or '')
+                yr = int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else None
+                poster = str(row.get('poster_path') or '').strip()
+                poster_url = ('https://image.tmdb.org/t/p/w92' + poster) if poster.startswith('/') else ''
+                out.append({
+                    'title': title[:140],
+                    'year': yr,
+                    'imdb': '',
+                    'tmdbId': int(tid),
+                    'media_type': 'episode' if mt == 'tv' else 'movie',
+                    'kind': 'TV Series' if mt == 'tv' else 'Film',
+                    'posterUrl': poster_url,
+                    'overview': sanitize_clinical_text(row.get('overview') or '', 120),
+                    'source': 'tmdb',
+                })
+                if len(out) >= limit:
+                    break
+            if out:
+                return out
+        except Exception:
+            pass
+
+    # Fallback: zero-key IMDb autocomplete
+    try:
+        hits = imdb_autocomplete(q)
+        return [
+            {
+                'title': h['title'],
+                'year': h.get('releaseYear'),
+                'imdb': h['imdb'],
+                'tmdbId': None,
+                'media_type': 'episode' if h.get('type') == 'episode' else 'movie',
+                'kind': 'TV Series' if h.get('type') == 'episode' else 'Film',
+                'posterUrl': '',
+                'overview': '',
+                'source': 'imdb',
+            }
+            for h in hits[:limit]
+        ]
+    except Exception:
+        return []
+
+
 def tmdb_lookup(title=None, media_type='movie', release_year=None, imdb_id=None,
-                season_number=None, episode_number=None, api_key=None):
+                season_number=None, episode_number=None, api_key=None, tmdb_id=None):
     """Resolve authoritative movie or TV episode metadata (including runtime!) via TMDB v3 API."""
     key = (api_key or os.environ.get('TMDB_API_KEY') or '').strip()
     if not key:
@@ -202,7 +268,13 @@ def tmdb_lookup(title=None, media_type='movie', release_year=None, imdb_id=None,
         q['api_key'] = key
         return _http_get_json('https://api.themoviedb.org/3' + path + '?' + urlencode(q), timeout=6.0)
 
-    tmdb_id = None
+    if tmdb_id not in (None, ''):
+        try:
+            tmdb_id = int(tmdb_id)
+        except (TypeError, ValueError):
+            tmdb_id = None
+    else:
+        tmdb_id = None
     candidates = []
 
     if imdb_id and re.fullmatch(r'tt\d{7,10}', str(imdb_id).strip().lower()):
@@ -355,6 +427,11 @@ def resolve_media_identity(request, tmdb_api_key=None, fetcher_tmdb=None, fetche
     release_year = int(release_year) if release_year not in (None, '') else None
     imdb_raw = str(request.get('mediaId') or request.get('imdb') or '').strip().lower()
     imdb_id = imdb_raw if re.fullmatch(r'tt\d{7,10}', imdb_raw) else None
+    tmdb_id_raw = request.get('tmdbId')
+    try:
+        tmdb_id_val = int(tmdb_id_raw) if tmdb_id_raw not in (None, '') else None
+    except (TypeError, ValueError):
+        tmdb_id_val = None
 
     season_num = request.get('seasonNumber')
     if season_num in (None, ''):
@@ -388,10 +465,13 @@ def resolve_media_identity(request, tmdb_api_key=None, fetcher_tmdb=None, fetche
     # 1. Try TMDB first if key is available (authoritative runtimes + episode titles!)
     try:
         tmdb_fn = fetcher_tmdb or tmdb_lookup
-        t_res = tmdb_fn(
+        tmdb_kwargs = dict(
             title=title, media_type=media_type, release_year=release_year, imdb_id=imdb_id,
             season_number=season_num, episode_number=episode_num, api_key=tmdb_api_key,
         )
+        if tmdb_id_val is not None and tmdb_fn is tmdb_lookup:
+            tmdb_kwargs['tmdb_id'] = tmdb_id_val
+        t_res = tmdb_fn(**tmdb_kwargs)
         if t_res:
             if t_res.get('status') == 'ambiguous':
                 return {

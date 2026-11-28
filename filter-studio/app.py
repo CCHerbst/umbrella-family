@@ -30,7 +30,7 @@ from ai_pipeline import (
     GuideJobManager,
     apply_human_revisions_to_guide,
 )
-from evidence import discover_editions, fetch_public_subtitle, imdb_autocomplete, resolve_media_identity
+from evidence import discover_editions, fetch_public_subtitle, imdb_autocomplete, resolve_media_identity, search_titles
 from formats import export_edl, export_mcf, export_skp, parse_pasted_table
 from language_detector import build_anchor_srt, parse_subtitle_cues
 from guide_schema import (
@@ -199,12 +199,21 @@ def make_handler(
                     self._send_json(200, {'results': []})
                 return
 
+            if path == '/api/title-suggest':
+                q = (qs.get('q') or [''])[0]
+                try:
+                    self._send_json(200, {'results': search_titles(q, api_key=self._effective_tmdb_key())})
+                except Exception:
+                    self._send_json(200, {'results': []})
+                return
+
             if path == '/api/resolve-title':
                 req_obj = {
                     'title': (qs.get('q') or qs.get('title') or [''])[0],
                     'mediaType': (qs.get('type') or ['movie'])[0],
                     'releaseYear': (qs.get('year') or [None])[0],
                     'mediaId': (qs.get('imdb') or [None])[0],
+                    'tmdbId': (qs.get('tmdbId') or [None])[0],
                     'seasonNumber': (qs.get('season') or [None])[0],
                     'episodeNumber': (qs.get('episode') or [None])[0],
                     'edition': (qs.get('edition') or [None])[0],

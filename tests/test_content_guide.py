@@ -760,6 +760,34 @@ class EndToEndGuideAPIRoundTripTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('-->', anchors_txt)
 
+    def test_title_suggest_endpoint_returns_movies_and_tv_with_tmdb_and_imdb_fallback(self):
+        fake_tmdb_multi = {
+            'results': [
+                {'id': 597, 'media_type': 'movie', 'title': 'Titanic', 'release_date': '1997-11-18',
+                 'poster_path': '/9xjZS2rlVxm8SFx8kPC3aIGCOYQ.jpg', 'overview': 'Ship romance.'},
+                {'id': 2316, 'media_type': 'tv', 'name': 'The Office', 'first_air_date': '2005-03-24',
+                 'poster_path': '/qWnJzyZhyy74gjpSjIXWmuk0ifX.jpg', 'overview': 'Paper company mockumentary.'},
+                {'id': 999, 'media_type': 'person', 'name': 'Ignored Actor'},
+            ],
+        }
+        with unittest.mock.patch('evidence._http_get_json', return_value=fake_tmdb_multi):
+            res = evidence.search_titles('ti', api_key='fake-tmdb-key')
+        self.assertEqual(len(res), 2)
+        self.assertEqual(res[0]['media_type'], 'movie')
+        self.assertEqual(res[0]['tmdbId'], 597)
+        self.assertEqual(res[0]['year'], 1997)
+        self.assertIn('image.tmdb.org/t/p/w92/', res[0]['posterUrl'])
+        self.assertEqual(res[1]['media_type'], 'episode')
+        self.assertEqual(res[1]['kind'], 'TV Series')
+        self.assertEqual(res[1]['tmdbId'], 2316)
+
+        # HTTP endpoint works cleanly with mocked search_titles
+        with unittest.mock.patch('app.search_titles', return_value=res):
+            code, payload = self._req('GET', '/api/title-suggest?q=Titanic')
+        self.assertEqual(code, 200)
+        self.assertEqual(len(payload['results']), 2)
+        self.assertEqual(payload['results'][0]['title'], 'Titanic')
+
 
 class RetrievalResilienceAndCircuitBreakerTests(unittest.TestCase):
     def test_search_parental_guides_omits_response_format_and_falls_back_to_online_and_prose(self):

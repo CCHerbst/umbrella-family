@@ -303,16 +303,30 @@
     .imdb-row { display: flex; gap: 6px; }
     .imdb-dropdown {
       position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40;
-      background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: 10px;
-      box-shadow: var(--shadow); max-height: 260px; overflow-y: auto; display: none;
+      background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: 12px;
+      box-shadow: var(--shadow); max-height: 340px; overflow-y: auto; display: none;
     }
     .imdb-dropdown.open { display: block; }
     .imdb-item {
       width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--border);
-      padding: 9px 12px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; font-size: 13px;
+      padding: 9px 12px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px;
+      color: var(--ink);
     }
     .imdb-item:last-child { border-bottom: 0; }
-    .imdb-item:hover { background: var(--accent-soft); }
+    .imdb-item:hover, .imdb-item.active { background: var(--accent-soft); }
+    .suggest-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .suggest-thumb {
+      width: 30px; height: 44px; border-radius: 5px; object-fit: cover; flex-shrink: 0;
+      background: var(--surface-3); border: 1px solid var(--border);
+    }
+    .suggest-thumb-placeholder {
+      width: 30px; height: 44px; border-radius: 5px; flex-shrink: 0;
+      background: var(--surface-3); border: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted);
+    }
+    .suggest-body { min-width: 0; flex: 1; }
+    .suggest-title { font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .suggest-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 
     /* Job Progress Stepper & Live Activity Indicator */
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -687,7 +701,7 @@
           <div class="imdb-wrap">
             <label class="field-label" for="g-title">Movie or Series Title</label>
             <div class="imdb-row">
-              <input class="input" id="g-title" placeholder="e.g. Titanic or The Office">
+              <input class="input" id="g-title" autocomplete="off" placeholder="Start typing a film or series title…">
               <button class="btn" id="g-resolve-btn" type="button">Resolve Title</button>
             </div>
             <div class="imdb-dropdown" id="g-imdb-dropdown"></div>
@@ -2402,9 +2416,16 @@
       } catch (e) { toast(e.message, true); }
     });
 
-    // Title Resolver (TMDB + IMDb)
+    // Title Autocomplete & Auto-Resolver (TMDB /search/multi + IMDb fallback)
     let titleResolved = false;
     let resolvedTitleSummary = '';
+    let selectedTmdbId = null;
+    let suggestResults = [];
+    let suggestIndex = -1;
+    let suggestSeq = 0;
+    let resolveSeq = 0;
+    let suggestTimer = null;
+    let autoResolveTimer = null;
 
     function setTitleResolved(resolved, summary = '') {
       titleResolved = Boolean(resolved);
@@ -2412,14 +2433,123 @@
       const genBtn = $('g-generate-btn');
       if (genBtn && !activeJobId) {
         genBtn.disabled = !titleResolved;
-        genBtn.title = titleResolved ? '' : 'Resolve a title first';
+        genBtn.title = titleResolved ? '' : 'Select or resolve a title first';
       }
       const st = $('g-job-status-text');
       if (st && !activeJobId) {
         st.textContent = titleResolved
           ? (resolvedTitleSummary ? `Ready: ${resolvedTitleSummary}` : 'Title resolved — ready to generate')
-          : 'Resolve a title first to enable generation';
+          : 'Start typing a film or series title to select & auto-resolve';
       }
+    }
+
+    function renderSuggestDropdown(items) {
+      const dd = $('g-imdb-dropdown');
+      suggestResults = Array.isArray(items) ? items : [];
+      suggestIndex = suggestResults.length ? 0 : -1;
+      if (!suggestResults.length) {
+        dd.classList.remove('open');
+        dd.innerHTML = '';
+        return;
+      }
+      dd.innerHTML = suggestResults.map((item, idx) => {
+        const isTv = item.media_type === 'episode';
+        const badge = isTv ? '<span class="badge badge-violet">TV Series</span>' : '<span class="badge badge-teal">Film</span>';
+        const thumb = item.posterUrl
+          ? `<img class="suggest-thumb" src="${esc(item.posterUrl)}" alt="" loading="lazy">`
+          : `<div class="suggest-thumb-placeholder">${isTv ? 'TV' : '🎬'}</div>`;
+        const subParts = [];
+        if (item.imdb) subParts.push(item.imdb);
+        if (item.overview) subParts.push(item.overview);
+        const sub = subParts.join(' · ');
+        return `
+          <button type="button" class="imdb-item ${idx === suggestIndex ? 'active' : ''}" data-sidx="${idx}">
+            <div class="suggest-left">
+              ${thumb}
+              <div class="suggest-body">
+                <div class="suggest-title">${esc(item.title)}${item.year ? ` <span style="font-weight:500;color:var(--muted);">(${esc(item.year)})</span>` : ''}</div>
+                ${sub ? `<div class="suggest-sub">${esc(sub)}</div>` : ''}
+              </div>
+            </div>
+            ${badge}
+          </button>`;
+      }).join('');
+      dd.classList.add('open');
+      dd.querySelectorAll('[data-sidx]').forEach(btn => {
+        btn.addEventListener('mousedown', e => {
+          e.preventDefault();
+          const picked = suggestResults[Number(btn.dataset.sidx)];
+          if (picked) pickTitleSuggestion(picked);
+        });
+      });
+    }
+
+    function updateSuggestHighlight() {
+      const dd = $('g-imdb-dropdown');
+      const items = dd.querySelectorAll('[data-sidx]');
+      items.forEach((el, idx) => {
+        el.classList.toggle('active', idx === suggestIndex);
+        if (idx === suggestIndex) el.scrollIntoView({ block: 'nearest' });
+      });
+    }
+
+    function pickTitleSuggestion(item) {
+      clearTimeout(suggestTimer);
+      clearTimeout(autoResolveTimer);
+      $('g-imdb-dropdown').classList.remove('open');
+      suggestResults = [];
+      suggestIndex = -1;
+
+      $('g-title').value = item.title || '';
+      $('g-year').value = item.year ? String(item.year) : '';
+      $('g-imdb').value = item.imdb || '';
+      selectedTmdbId = item.tmdbId || null;
+
+      const targetType = item.media_type === 'episode' ? 'episode' : 'movie';
+      if ($('g-type').value !== targetType) {
+        $('g-type').value = targetType;
+        $('g-ep-fields').classList.toggle('hidden', targetType !== 'episode');
+        if (!editionUserCustomized) {
+          $('g-edition-select').value = targetType === 'episode' ? 'Streaming' : 'Theatrical';
+        }
+      }
+      editionUserCustomized = false;
+      setTitleResolved(false);
+
+      if (targetType === 'episode') {
+        if ($('g-season').value && $('g-episode').value) {
+          resolveGuideTitle();
+        } else {
+          const st = $('g-job-status-text');
+          if (st && !activeJobId) {
+            st.textContent = `Selected "${item.title}" — enter Season & Episode to auto-resolve`;
+          }
+          $('g-season').focus();
+        }
+      } else {
+        resolveGuideTitle();
+      }
+    }
+
+    async function fetchTitleSuggestions(query) {
+      const seq = ++suggestSeq;
+      const dd = $('g-imdb-dropdown');
+      try {
+        const res = await api('/api/title-suggest?q=' + encodeURIComponent(query));
+        if (seq !== suggestSeq) return;
+        if ($('g-title').value.trim() !== query) return;
+        renderSuggestDropdown(res.results || []);
+      } catch {
+        if (seq === suggestSeq) dd.classList.remove('open');
+      }
+    }
+
+    function scheduleEpisodeAutoResolve() {
+      clearTimeout(autoResolveTimer);
+      if ($('g-type').value !== 'episode') return;
+      if (!$('g-season').value || !$('g-episode').value) return;
+      if (!$('g-title').value.trim() && !$('g-imdb').value.trim() && !selectedTmdbId) return;
+      autoResolveTimer = setTimeout(() => resolveGuideTitle({ silentErrors: true }), 350);
     }
 
     ['g-title', 'g-year', 'g-imdb', 'g-type', 'g-season', 'g-episode'].forEach(id => {
@@ -2428,48 +2558,107 @@
       const evt = el.tagName === 'SELECT' ? 'change' : 'input';
       el.addEventListener(evt, () => {
         if (titleResolved) setTitleResolved(false);
+        if (id === 'g-title') {
+          selectedTmdbId = null;
+          clearTimeout(suggestTimer);
+          const q = el.value.trim();
+          if (q.length < 2 || /^tt\d{6,10}$/i.test(q)) {
+            $('g-imdb-dropdown').classList.remove('open');
+            suggestResults = [];
+            suggestIndex = -1;
+            if (/^tt\d{7,10}$/i.test(q)) {
+              $('g-imdb').value = q.toLowerCase();
+              clearTimeout(autoResolveTimer);
+              autoResolveTimer = setTimeout(() => resolveGuideTitle({ silentErrors: true }), 260);
+            }
+            return;
+          }
+          suggestTimer = setTimeout(() => fetchTitleSuggestions(q), 220);
+        } else if (id === 'g-imdb') {
+          selectedTmdbId = null;
+          const v = el.value.trim();
+          if (/^tt\d{7,10}$/i.test(v) && ($('g-type').value !== 'episode' || ($('g-season').value && $('g-episode').value))) {
+            clearTimeout(autoResolveTimer);
+            autoResolveTimer = setTimeout(() => resolveGuideTitle({ silentErrors: true }), 300);
+          }
+        } else if (id === 'g-season' || id === 'g-episode') {
+          scheduleEpisodeAutoResolve();
+        }
       });
     });
+
     $('g-title')?.addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); resolveGuideTitle(); }
+      const dd = $('g-imdb-dropdown');
+      const isOpen = dd.classList.contains('open') && suggestResults.length > 0;
+      if (e.key === 'ArrowDown' && isOpen) {
+        e.preventDefault();
+        suggestIndex = (suggestIndex + 1) % suggestResults.length;
+        updateSuggestHighlight();
+      } else if (e.key === 'ArrowUp' && isOpen) {
+        e.preventDefault();
+        suggestIndex = (suggestIndex - 1 + suggestResults.length) % suggestResults.length;
+        updateSuggestHighlight();
+      } else if (e.key === 'Escape' && dd.classList.contains('open')) {
+        e.preventDefault();
+        dd.classList.remove('open');
+        suggestIndex = -1;
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (isOpen && suggestIndex >= 0 && suggestResults[suggestIndex]) {
+          pickTitleSuggestion(suggestResults[suggestIndex]);
+        } else {
+          dd.classList.remove('open');
+          resolveGuideTitle();
+        }
+      }
     });
 
-    async function resolveGuideTitle() {
+    async function resolveGuideTitle(opts = {}) {
+      const silentErrors = Boolean(opts && opts.silentErrors);
       const q = $('g-title').value.trim();
       const imdb = $('g-imdb').value.trim();
-      if (!q && !imdb) { toast('Enter a movie or series title first', true); return; }
+      if (!q && !imdb && !selectedTmdbId) {
+        if (!silentErrors) toast('Enter a movie or series title first', true);
+        return;
+      }
+      if ($('g-type').value === 'episode' && (!$('g-season').value || !$('g-episode').value)) {
+        if (!silentErrors) toast('Enter Season and Episode numbers to resolve a TV episode', true);
+        return;
+      }
+      const mySeq = ++resolveSeq;
       setTitleResolved(false);
+      const resolveBtn = $('g-resolve-btn');
       const dd = $('g-imdb-dropdown');
-      dd.innerHTML = '<div style="padding:10px 12px;color:var(--muted);font-size:12.5px;">Resolving title…</div>';
-      dd.classList.add('open');
+      const st = $('g-job-status-text');
+      if (resolveBtn) { resolveBtn.disabled = true; resolveBtn.textContent = 'Resolving…'; }
+      if (st && !activeJobId) st.textContent = 'Resolving title & checking available editions…';
       try {
         const params = new URLSearchParams({ q, type: $('g-type').value });
         if ($('g-year').value) params.set('year', $('g-year').value);
         if (imdb) params.set('imdb', imdb);
+        if (selectedTmdbId) params.set('tmdbId', String(selectedTmdbId));
         if ($('g-type').value === 'episode' && $('g-season').value && $('g-episode').value) {
           params.set('season', $('g-season').value); params.set('episode', $('g-episode').value);
         }
         const res = await api('/api/resolve-title?' + params.toString());
+        if (mySeq !== resolveSeq) return;
         if (res.status === 'ambiguous' && res.candidates?.length) {
           setTitleResolved(false);
-          dd.innerHTML = res.candidates.map(c => `
-            <button type="button" class="imdb-item" data-title="${esc(c.title)}" data-year="${esc(c.releaseYear || '')}" data-imdb="${esc(c.imdb || '')}">
-              <span><strong>${esc(c.title)}</strong> ${c.releaseYear ? `(${esc(c.releaseYear)})` : ''}</span>
-              <span class="badge badge-amber">${esc(c.imdb || ('TMDB ' + c.tmdbId))}</span>
-            </button>`).join('');
-          dd.querySelectorAll('.imdb-item').forEach(b => b.addEventListener('click', () => {
-            $('g-title').value = b.dataset.title;
-            if (b.dataset.year) $('g-year').value = b.dataset.year;
-            if (b.dataset.imdb) $('g-imdb').value = b.dataset.imdb;
-            dd.classList.remove('open');
-            editionUserCustomized = false;
-            resolveGuideTitle();
-          }));
+          renderSuggestDropdown(res.candidates.map(c => ({
+            title: c.title,
+            year: c.releaseYear || null,
+            imdb: c.imdb || '',
+            tmdbId: c.tmdbId || null,
+            media_type: c.type || $('g-type').value,
+            posterUrl: '',
+            overview: c.overview || '',
+          })));
         } else if (res.status === 'resolved' && res.media) {
           const m = res.media;
           $('g-title').value = m.title || q;
           if (m.releaseYear) $('g-year').value = m.releaseYear;
           if (m.imdb) $('g-imdb').value = m.imdb;
+          if (m.tmdbId) selectedTmdbId = m.tmdbId;
           if (m.episodeTitle) $('g-eptitle').value = m.episodeTitle;
           if (m.runtimeSeconds) {
             $('g-runtime').value = Math.round(m.runtimeSeconds / 60);
@@ -2482,17 +2671,30 @@
           dd.classList.remove('open');
           const cutsFound = (res.detectedEditions || []).filter(d => d.detected && d.label !== 'Theatrical').map(d => d.label);
           const cutNote = cutsFound.length ? ` · Available cuts: ${cutsFound.slice(0, 3).join(', ')}` : '';
-          const summary = `${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${m.imdb ? ' · ' + m.imdb : ''}`;
+          const epTag = (m.type === 'episode' && m.seasonNumber != null && m.episodeNumber != null)
+            ? ` S${String(m.seasonNumber).padStart(2, '0')}E${String(m.episodeNumber).padStart(2, '0')}${m.episodeTitle ? ` "${m.episodeTitle}"` : ''}`
+            : '';
+          const summary = `${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${epTag}${m.imdb ? ' · ' + m.imdb : ''}`;
           setTitleResolved(true, summary);
-          toast(`Resolved: ${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${m.runtimeSeconds ? ' · ' + Math.round(m.runtimeSeconds / 60) + ' min' : ''}${cutNote}`);
+          toast(`Resolved: ${m.title}${m.releaseYear ? ' (' + m.releaseYear + ')' : ''}${epTag}${m.runtimeSeconds ? ' · ' + Math.round(m.runtimeSeconds / 60) + ' min' : ''}${cutNote}`);
         } else {
           setTitleResolved(false);
           dd.classList.remove('open');
-          toast('No matching title found — check the title or IMDb ID', true);
+          if (!silentErrors) toast('No matching title found — check the title or IMDb ID', true);
         }
-      } catch (e) { setTitleResolved(false); dd.classList.remove('open'); toast(e.message, true); }
+      } catch (e) {
+        if (mySeq !== resolveSeq) return;
+        setTitleResolved(false);
+        dd.classList.remove('open');
+        if (!silentErrors) toast(e.message, true);
+      } finally {
+        if (mySeq === resolveSeq && resolveBtn) {
+          resolveBtn.disabled = false;
+          resolveBtn.textContent = 'Resolve Title';
+        }
+      }
     }
-    $('g-resolve-btn').addEventListener('click', resolveGuideTitle);
+    $('g-resolve-btn').addEventListener('click', () => resolveGuideTitle());
     document.addEventListener('click', e => { if (!e.target.closest('.imdb-wrap')) { $('g-imdb-dropdown').classList.remove('open'); $('imdb-dropdown').classList.remove('open'); } });
 
     // Async Job Runner UI (animated progress bar, live elapsed timer, stage details)
@@ -2704,10 +2906,16 @@
     });
     $('g-new-btn').addEventListener('click', () => {
       currentGuide = null;
+      selectedTmdbId = null;
+      suggestResults = [];
+      suggestIndex = -1;
+      $('g-imdb-dropdown').classList.remove('open');
       $('guide-detail-card').classList.add('hidden');
       $('g-title').value = '';
       $('g-year').value = '';
       $('g-imdb').value = '';
+      $('g-season').value = '';
+      $('g-episode').value = '';
       $('g-runtime').value = '';
       $('g-eptitle').value = '';
       setTitleResolved(false);
